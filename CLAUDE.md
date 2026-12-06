@@ -29,8 +29,9 @@ lib/
   theme/       colors, text styles, spacing
 
 ## Git workflow
-- Commit at the end of each phase or working feature.
-- Use clear commit messages that say what changed (e.g. "Phase 1: order screen with hardcoded menu", "Add Senior/PWD discount to checkout").
+- Claude: never run `git commit` or `git push`. I commit and push manually.
+- When a phase or working feature is done, suggest a commit message instead.
+- Commit messages should be clear and say what changed (e.g. "Phase 1: order screen with hardcoded menu", "Add Senior/PWD discount to checkout").
 - Never commit secrets: signing keys (*.jks, *.keystore, key.properties), .env files, passwords or API keys. Check `git status` before committing.
 
 ## UI guidelines
