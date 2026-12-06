@@ -72,6 +72,16 @@ class AppSizes {
   /// The size/add-on picker on the order screen.
   static const double optionsDialogWidth = 560;
 
+  /// The amber "Owner mode" pill (Menu management.png).
+  static const double ownerBadgeHeight = 32;
+
+  /// The owner PIN screen: the keypad column, and each PIN dot.
+  static const double pinPadWidth = 320;
+  static const double pinDot = 14;
+
+  /// Room under the dots for a 2-line error ("Wrong PIN...").
+  static const double pinMessageHeight = 48;
+
   /// Order complete screen ("Order complete + receipt.png"): the summary
   /// column (card and buttons) and the receipt panel on the right.
   static const double completeContentWidth = 440;
@@ -80,6 +90,9 @@ class AppSizes {
   /// The green circle with the check mark, and the check inside it.
   static const double successBadge = 88;
   static const double successIcon = 40;
+
+  /// Small icons inside badges ("Owner mode").
+  static const double iconSmall = 16;
 
   /// Icons inside buttons and inputs.
   static const double icon = 20;

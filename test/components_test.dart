@@ -239,6 +239,32 @@ void main() {
     expect(tester.getSize(find.byType(NumberKeypad)).height, 4 * 54 + 3 * 8);
   });
 
+  testWidgets('NumberKeypad without 00 (for PINs) keeps 0 in place', (
+    tester,
+  ) async {
+    Future<Offset> zeroPosition({required bool showDoubleZero}) async {
+      await pumpComponent(
+        tester,
+        SizedBox(
+          width: 320,
+          child: NumberKeypad(
+            onDigits: (_) {},
+            onBackspace: () {},
+            onClear: () {},
+            showDoubleZero: showDoubleZero,
+          ),
+        ),
+      );
+      return tester.getCenter(find.text('0'));
+    }
+
+    final withDoubleZero = await zeroPosition(showDoubleZero: true);
+    expect(find.text('00'), findsOneWidget);
+    final withoutDoubleZero = await zeroPosition(showDoubleZero: false);
+    expect(find.text('00'), findsNothing);
+    expect(withoutDoubleZero, withDoubleZero);
+  });
+
   testWidgets('OptionChip shows a check when selected and reports taps', (
     tester,
   ) async {

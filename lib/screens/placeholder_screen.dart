@@ -14,11 +14,15 @@ class PlaceholderScreen extends StatelessWidget {
   /// The roadmap phase that builds this section (see CLAUDE.md).
   final int phase;
 
+  /// Shown at the right of the title row, e.g. the "Owner mode" badge.
+  final Widget? trailing;
+
   const PlaceholderScreen({
     super.key,
     required this.title,
     required this.icon,
     required this.phase,
+    this.trailing,
   });
 
   @override
@@ -29,7 +33,14 @@ class PlaceholderScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: AppTextStyles.title),
+            Row(
+              children: [
+                Expanded(child: Text(title, style: AppTextStyles.title)),
+                // Dart note: `?trailing` adds it to the list only if it is
+                // not null (a "null-aware element").
+                ?trailing,
+              ],
+            ),
             Expanded(
               child: Center(
                 child: Column(

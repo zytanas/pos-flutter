@@ -12,6 +12,7 @@ import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/app_text_field.dart';
 import 'package:pos_flutter/widgets/category_tab.dart';
+import 'package:pos_flutter/widgets/nav_rail.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
 import 'package:pos_flutter/widgets/receipt_paper.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
@@ -192,7 +193,30 @@ void main() {
     );
   });
 
-  testWidgets('Navigation rail: placeholders, and the cart survives', (
+  /// Taps a section in the navigation rail. (The order screen also has a
+  /// "Menu" title, so look only inside the rail.)
+  Future<void> goTo(WidgetTester tester, String section) async {
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AppNavRail),
+        matching: find.text(section),
+      ),
+    );
+    await tester.pump();
+  }
+
+  /// Types [pin] on the PIN screen's keypad.
+  Future<void> typePin(WidgetTester tester, String pin) async {
+    for (final digit in pin.split('')) {
+      await tester.tap(find.text(digit));
+    }
+    await tester.pump();
+  }
+
+  AppButton buttonLabelled(WidgetTester tester, String label) =>
+      tester.widget<AppButton>(find.widgetWithText(AppButton, label));
+
+  testWidgets('Navigation rail: sections, and the cart survives', (
     WidgetTester tester,
   ) async {
     await openApp(tester);
@@ -201,34 +225,99 @@ void main() {
     await addItem(tester, 'Café Latte');
     expect(find.text('Charge ₱140.00'), findsOneWidget);
 
-    // Each section opens its placeholder page.
-    final placeholders = {
-      'History': 'Coming in phase 8',
-      'Menu': 'Coming in phase 6',
-      'Reports': 'Coming in phase 11',
-      'Settings': 'Coming in phase 9',
-    };
-    // Dart note: `MapEntry(key: label, value: message)` unpacks each entry
-    // into two variables, like `for (const [label, message] of
-    // Object.entries(placeholders))` in JS.
-    for (final MapEntry(key: label, value: message) in placeholders.entries) {
-      await tester.tap(find.text(label));
-      await tester.pump();
-      expect(find.text(message), findsOneWidget);
-      // The order screen is hidden (but kept alive) meanwhile.
-      expect(find.text('Americano'), findsNothing);
+    // History is open to everyone.
+    await goTo(tester, 'History');
+    expect(find.text('Coming in phase 8'), findsOneWidget);
+    // The order screen is hidden (but kept alive) meanwhile.
+    expect(find.text('Americano'), findsNothing);
+
+    // The owner sections ask for an owner PIN first (none is set yet).
+    for (final section in ['Menu', 'Reports', 'Settings']) {
+      await goTo(tester, section);
+      expect(find.text('Set an owner PIN'), findsOneWidget);
+      expect(find.textContaining('Coming in phase'), findsNothing);
     }
 
-    // Lock does nothing yet: still on Settings.
-    await tester.tap(find.text('Lock'));
-    await tester.pump();
-    expect(find.text('Coming in phase 9'), findsOneWidget);
+    // Lock does nothing while owner mode is off.
+    await goTo(tester, 'Lock');
+    expect(find.text('Set an owner PIN'), findsOneWidget);
 
     // Back to Order: the cart is still there.
-    await tester.tap(find.text('Order'));
-    await tester.pump();
+    await goTo(tester, 'Order');
     expect(find.text('Americano'), findsOneWidget);
     expect(find.text('Charge ₱140.00'), findsOneWidget);
+  });
+
+  testWidgets('Owner PIN: set it, unlock, lock, wrong PIN, background', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await goTo(tester, 'Menu');
+    expect(find.text('Set an owner PIN'), findsOneWidget);
+
+    // Next needs at least 4 digits.
+    await typePin(tester, '246');
+    expect(buttonLabelled(tester, 'Next').onPressed, isNull);
+    await typePin(tester, '8');
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    expect(find.text('Enter the PIN again'), findsOneWidget);
+
+    // A different PIN the second time starts over.
+    await typePin(tester, '1357');
+    await tester.tap(find.text('Save PIN'));
+    await tester.pump();
+    expect(
+      find.text("The PINs didn't match. Choose your PIN again."),
+      findsOneWidget,
+    );
+    expect(find.text('Set an owner PIN'), findsOneWidget);
+
+    // Same PIN twice: saved, and owner mode is on.
+    await typePin(tester, '2468');
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    await typePin(tester, '2468');
+    await tester.tap(find.text('Save PIN'));
+    await pumpUntilFound(tester, find.text('Coming in phase 6'));
+    expect(find.text('Owner mode'), findsOneWidget);
+    final saved = await tester.runAsync(() => db.getSetting('owner_pin_hash'));
+    expect(saved, isNot(contains('2468')));
+
+    // Owner mode opens the other owner sections too.
+    await goTo(tester, 'Reports');
+    expect(find.text('Coming in phase 11'), findsOneWidget);
+
+    // Lock ends it: the PIN is asked for again (no more setup).
+    await goTo(tester, 'Lock');
+    await pumpUntilFound(tester, find.text('Enter owner PIN'));
+    expect(find.text('Owner mode'), findsNothing);
+
+    // A wrong PIN is refused and the dots are emptied.
+    await typePin(tester, '1111');
+    await tester.tap(find.text('Unlock'));
+    await pumpUntilFound(tester, find.text('Wrong PIN. Try again.'));
+    expect(find.bySemanticsLabel('0 digits entered'), findsOneWidget);
+
+    await typePin(tester, '2468');
+    await tester.tap(find.text('Unlock'));
+    await pumpUntilFound(tester, find.text('Coming in phase 11'));
+
+    // The app going to the background (home button, screen off) locks it.
+    // (Android goes through these states in this order, away and back.)
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    await pumpUntilFound(tester, find.text('Enter owner PIN'));
+    expect(find.text('Owner mode'), findsNothing);
   });
 
   /// Adds 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00, then

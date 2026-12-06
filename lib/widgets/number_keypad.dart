@@ -30,11 +30,16 @@ class NumberKeypad extends StatelessWidget {
   /// Called when ⌫ is long-pressed. The design has no separate Clear key.
   final VoidCallback onClear;
 
+  /// Show the "00" key (for money). Turn it off for a PIN; the spot stays
+  /// empty so the 0 key doesn't move.
+  final bool showDoubleZero;
+
   const NumberKeypad({
     super.key,
     required this.onDigits,
     required this.onBackspace,
     required this.onClear,
+    this.showDoubleZero = true,
   });
 
   @override
@@ -51,7 +56,7 @@ class NumberKeypad extends StatelessWidget {
         _row([_digitKey('7'), _digitKey('8'), _digitKey('9')]),
         gap,
         _row([
-          _digitKey('00'),
+          if (showDoubleZero) _digitKey('00') else const SizedBox.shrink(),
           _digitKey('0'),
           _KeypadKey(
             onPressed: onBackspace,

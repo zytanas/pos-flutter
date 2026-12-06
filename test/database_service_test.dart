@@ -487,9 +487,9 @@ void main() {
       expect(newSale.discount!.type, DiscountType.pwd);
       await db.close();
 
-      // The file now says version 3, so the upgrade won't run again.
+      // The file now says version 4, so the upgrade won't run again.
       final raw = await openRaw(dbPath);
-      expect(await raw.getVersion(), 3);
+      expect(await raw.getVersion(), 4);
       await raw.close();
     });
 
@@ -511,6 +511,7 @@ void main() {
       expect(upgraded, await schema(freshPath));
       expect(upgraded, contains('sales.discount_amount INTEGER 1 0 pk0'));
       expect(upgraded, contains('sale_items.size_name TEXT 0 null pk0'));
+      expect(upgraded, contains('app_settings.key TEXT 0 null pk1'));
       expect(
         upgraded,
         contains(

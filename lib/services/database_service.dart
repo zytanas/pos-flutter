@@ -47,7 +47,8 @@ class DatabaseService {
   ///   2  phase 3: payment and Senior/PWD discount columns on sales
   ///   3  phase 6: categories, sizes, add-ons and sold out on the menu;
   ///               size and add-ons on sold items
-  static const int _version = 3;
+  ///   4  phase 6: app_settings (the owner PIN)
+  static const int _version = 4;
 
   final DatabaseFactory _factory;
   final String? _customPath;
@@ -166,6 +167,16 @@ class DatabaseService {
     )
   ''';
 
+  /// Small app settings as key/value text, e.g. the owner PIN's hash.
+  /// Settings that need their own columns (store details, VAT) get proper
+  /// tables in phase 9; this is for single values.
+  static const String _createAppSettings = '''
+    CREATE TABLE app_settings (
+      key   TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )
+  ''';
+
   /// Indexes added in version 3: finding an item's sizes, and a sold
   /// line's add-ons, quickly.
   static const List<String> _indexesAddedInV3 = [
@@ -257,6 +268,9 @@ class DatabaseService {
     batch.execute('CREATE INDEX idx_sales_created_at ON sales(created_at)');
     _indexesAddedInV3.forEach(batch.execute);
 
+    // --- Settings ---
+    batch.execute(_createAppSettings);
+
     // --- Seed the starter menu ---
     _insertMenu(batch, sampleMenu);
 
@@ -315,6 +329,12 @@ class DatabaseService {
 
     if (oldVersion < 3) {
       await _upgradeToVersion3(db);
+    }
+
+    if (oldVersion < 4) {
+      // A new, empty table: nothing existing changes. No PIN is set yet,
+      // so the owner is asked to choose one the first time.
+      await db.execute(_createAppSettings);
     }
   }
 
@@ -436,6 +456,28 @@ class DatabaseService {
       ],
       addOns: addOnRows.map(AddOn.fromMap).toList(),
     );
+  }
+
+  // ---------- Settings ----------
+
+  /// The stored value for [key], or null if it was never set.
+  Future<String?> getSetting(String key) async {
+    final db = await _db;
+    final rows = await db.query(
+      'app_settings',
+      where: 'key = ?',
+      whereArgs: [key],
+    );
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  /// Saves [value] for [key], replacing any old value.
+  Future<void> setSetting(String key, String value) async {
+    final db = await _db;
+    await db.insert('app_settings', {
+      'key': key,
+      'value': value,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
   // ---------- Sales ----------

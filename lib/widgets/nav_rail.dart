@@ -29,8 +29,8 @@ class AppNavRail extends StatelessWidget {
   final AppDestination selected;
   final ValueChanged<AppDestination> onSelected;
 
-  /// Lock the app. Null for now (phase 9 adds PINs), which shows the
-  /// Lock item but makes it do nothing.
+  /// Ends owner mode. Null while owner mode is off, which shows the Lock
+  /// item but makes it do nothing.
   final VoidCallback? onLock;
 
   const AppNavRail({
