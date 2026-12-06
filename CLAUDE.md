@@ -52,13 +52,14 @@ lib/
    - On-screen numeric keypad for cash input (reusable widget)
    - Receipt model plus a 58mm (32-column) text formatter in lib/services/receipt_formatter.dart
    - "View Receipt" preview on the Order Complete screen
+5. New UI and design system ✅
+   - Implemented from the Figma screenshots in design/screens/
+   - All tokens in lib/theme/ (colors, typography, spacing, radius, elevation, motion); Inter bundled offline
+   - Reusable components in lib/widgets/ (AppButton, AppIconButton, AppTextField, SegmentedControl, ...)
+   - App shell with navigation rail; restyled order screen, payment dialog and order complete screen (receipt preview shown inline)
 
 ### Next
-5. New UI and design system ← current phase
-   - I'm designing it in Figma first; implement from my designs and specs
-   - Centralize all tokens in lib/theme/ (colors, typography, spacing, radius, elevation)
-   - Reusable components (buttons, cards, dialogs, inputs) in lib/widgets/
-6. Menu management
+6. Menu management ← current phase
    - Add, edit, delete and reorder items and categories
    - Variants (e.g. Regular/Large, each with its own price) and add-ons (e.g. extra pearls, +₱15)
    - "Sold out" toggle that hides an item without deleting it
