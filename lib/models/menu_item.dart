@@ -1,3 +1,5 @@
+import 'package:pos_flutter/utils/currency.dart';
+
 /// One item on the menu, e.g. "Café Latte" in Coffee, Regular ₱140.00 or
 /// Large ₱160.00.
 ///
@@ -38,9 +40,40 @@ class MenuItem {
     this.isAvailable = true,
   });
 
+  /// A copy with some fields replaced, e.g.
+  /// `item.copyWith(isAvailable: false)` for "sold out". See Menu.copyWith.
+  MenuItem copyWith({
+    String? name,
+    String? categoryId,
+    List<MenuSize>? sizes,
+    List<String>? addOnIds,
+    bool? isAvailable,
+  }) {
+    return MenuItem(
+      id: id,
+      name: name ?? this.name,
+      categoryId: categoryId ?? this.categoryId,
+      sizes: sizes ?? this.sizes,
+      addOnIds: addOnIds ?? this.addOnIds,
+      isAvailable: isAvailable ?? this.isAvailable,
+    );
+  }
+
   /// The size added when the cashier doesn't pick one, and whose price is
   /// shown on the menu tile.
   MenuSize get defaultSize => sizes.first;
+
+  /// Every size with its price, for Menu management: "Regular ₱120.00 ·
+  /// Large ₱140.00", or just "₱65.00" for a one-size item.
+  String get priceSummary {
+    return sizes
+        .map(
+          (size) => size.name.isEmpty
+              ? formatPeso(size.price)
+              : '${size.name} ${formatPeso(size.price)}',
+        )
+        .join(' · ');
+  }
 
   /// Whether the cashier has something to choose (a size or add-ons) when
   /// adding this item. If not, tapping it adds it straight away.

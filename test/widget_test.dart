@@ -11,7 +11,11 @@ import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/app_text_field.dart';
+import 'package:pos_flutter/widgets/category_list_tile.dart';
 import 'package:pos_flutter/widgets/category_tab.dart';
+import 'package:pos_flutter/widgets/app_switch.dart';
+import 'package:pos_flutter/widgets/menu_item_row.dart';
+import 'package:pos_flutter/widgets/menu_tile.dart';
 import 'package:pos_flutter/widgets/nav_rail.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
 import 'package:pos_flutter/widgets/receipt_paper.dart';
@@ -279,7 +283,7 @@ void main() {
     await tester.pump();
     await typePin(tester, '2468');
     await tester.tap(find.text('Save PIN'));
-    await pumpUntilFound(tester, find.text('Coming in phase 6'));
+    await pumpUntilFound(tester, find.text('12 items · drag to reorder'));
     expect(find.text('Owner mode'), findsOneWidget);
     final saved = await tester.runAsync(() => db.getSetting('owner_pin_hash'));
     expect(saved, isNot(contains('2468')));
@@ -318,6 +322,95 @@ void main() {
     await tester.pump();
     await pumpUntilFound(tester, find.text('Enter owner PIN'));
     expect(find.text('Owner mode'), findsNothing);
+  });
+
+  /// Sets the owner PIN 2468 and unlocks Menu management.
+  Future<void> unlockMenu(WidgetTester tester) async {
+    await goTo(tester, 'Menu');
+    await typePin(tester, '2468');
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    await typePin(tester, '2468');
+    await tester.tap(find.text('Save PIN'));
+    await pumpUntilFound(tester, find.text('12 items · drag to reorder'));
+  }
+
+  /// [matching] inside the Menu management row for [name].
+  Finder inRow(String name, Finder matching) => find.descendant(
+    of: find.widgetWithText(MenuItemRow, name),
+    matching: matching,
+  );
+
+  testWidgets('Menu management: categories, sold out, drag to reorder', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await unlockMenu(tester);
+
+    // The category column with counts; pick Coffee.
+    expect(find.widgetWithText(CategoryListTile, 'Pastries'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CategoryListTile, 'Coffee'));
+    await tester.pump();
+    expect(find.text('6 items · drag to reorder'), findsOneWidget);
+    expect(find.text('Ensaymada'), findsNothing);
+    expect(find.text('Regular ₱120.00 · Large ₱140.00'), findsOneWidget);
+
+    // Mark Cappuccino sold out: saved, and the Order screen shows it.
+    await tester.tap(inRow('Cappuccino', find.byType(AppSwitch)));
+    await tester.pump();
+    expect(find.text('Sold out'), findsOneWidget);
+    await pumpUntilFound(tester, find.text('Sold out'));
+    final saved = await tester.runAsync(() => db.getMenu());
+    expect(
+      saved!.items.firstWhere((i) => i.name == 'Cappuccino').isAvailable,
+      isFalse,
+    );
+
+    // Drag Mocha (last coffee) above Americano by its handle.
+    final mochaHandle = inRow('Mocha', find.byIcon(Icons.drag_indicator));
+    final americano = tester.getCenter(find.text('Americano'));
+    final gesture = await tester.startGesture(tester.getCenter(mochaHandle));
+    await tester.pump(const Duration(milliseconds: 100));
+    // Move in small steps, like a finger, to above the first row.
+    final start = tester.getCenter(mochaHandle);
+    final distance = start.dy - (americano.dy - 60);
+    for (var step = 1; step <= 10; step++) {
+      await gesture.moveTo(start - Offset(0, distance * step / 10));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('Mocha')).dy,
+      lessThan(tester.getTopLeft(find.text('Americano')).dy),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    final reordered = await tester.runAsync(() => db.getMenu());
+    expect(reordered!.items.first.name, 'Mocha');
+    // Pastries keep their places at the end.
+    expect(reordered.items.last.name, 'Banana Bread');
+
+    // The Order screen reloaded: Mocha first, Cappuccino greyed out.
+    await goTo(tester, 'Order');
+    await pumpUntilFound(tester, find.text('Sold out'));
+    final cappuccinoTile = find.ancestor(
+      of: find.text('Cappuccino'),
+      matching: find.byType(MenuTile),
+    );
+    expect(
+      find.descendant(of: cappuccinoTile, matching: find.text('Sold out')),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(find.text('Mocha')).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.text('Americano')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('Mocha')).dx,
+      lessThan(tester.getTopLeft(find.text('Americano')).dx),
+    );
   });
 
   /// Adds 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00, then

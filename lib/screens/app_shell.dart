@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/screens/menu_management_screen.dart';
 import 'package:pos_flutter/screens/order_screen.dart';
 import 'package:pos_flutter/screens/owner_pin_screen.dart';
 import 'package:pos_flutter/screens/placeholder_screen.dart';
@@ -122,12 +123,7 @@ class _AppShellState extends State<AppShell> {
       ),
       AppDestination.menu => _ownerOnly(
         title: 'Menu management',
-        page: PlaceholderScreen(
-          title: 'Menu management',
-          icon: destination.icon,
-          phase: 6,
-          trailing: const OwnerModeBadge(),
-        ),
+        page: MenuManagementScreen(databaseService: widget.databaseService),
       ),
       AppDestination.reports => _ownerOnly(
         title: 'Reports',

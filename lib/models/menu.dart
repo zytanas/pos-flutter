@@ -18,6 +18,23 @@ class Menu {
   /// A menu with nothing in it, used before loading finishes.
   static const Menu empty = Menu(categories: [], items: [], addOns: []);
 
+  /// A copy with some parts replaced, e.g. `menu.copyWith(items: newOrder)`.
+  ///
+  /// Dart note: objects here are never changed in place (all fields are
+  /// `final`). To "change" one you make a copy with new values, like
+  /// `{...menu, items: newOrder}` in JS. `??` means "if null, use this".
+  Menu copyWith({
+    List<MenuCategory>? categories,
+    List<MenuItem>? items,
+    List<AddOn>? addOns,
+  }) {
+    return Menu(
+      categories: categories ?? this.categories,
+      items: items ?? this.items,
+      addOns: addOns ?? this.addOns,
+    );
+  }
+
   /// The name of the category with this id, or '' if there is none.
   String categoryName(String categoryId) {
     for (final category in categories) {

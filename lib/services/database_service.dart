@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -59,6 +60,17 @@ class DatabaseService {
   /// If two parts of the app ask for the database at the same moment,
   /// both wait for the same open call instead of opening the file twice.
   Future<Database>? _database;
+
+  /// Goes up by one every time the menu is changed (an item marked sold
+  /// out, items reordered, ...). Screens that show the menu listen to it and
+  /// reload, so the order screen shows changes made in Menu management.
+  ///
+  /// Flutter note: a ValueNotifier holds one value and tells its listeners
+  /// whenever it changes, like a Vue `ref` you can `watch`. Here the value
+  /// itself doesn't matter, only that it changed.
+  final ValueNotifier<int> menuRevision = ValueNotifier(0);
+
+  void _menuChanged() => menuRevision.value++;
 
   /// Dart note: `??=` means "if this is null, set it to the right side".
   /// So the first call opens the database and later calls reuse it.
@@ -456,6 +468,41 @@ class DatabaseService {
       ],
       addOns: addOnRows.map(AddOn.fromMap).toList(),
     );
+  }
+
+  /// Marks an item available (true) or sold out (false).
+  Future<void> setItemAvailable(
+    String itemId, {
+    required bool isAvailable,
+  }) async {
+    final db = await _db;
+    await db.update(
+      'menu_items',
+      {'is_available': isAvailable ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [itemId],
+    );
+    _menuChanged();
+  }
+
+  /// Saves a new order for the menu: [itemIds] is every item, in the order
+  /// they should appear. All are updated together in one transaction, so
+  /// the order is never left half-changed.
+  Future<void> reorderMenuItems(List<String> itemIds) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final (i, id) in itemIds.indexed) {
+        batch.update(
+          'menu_items',
+          {'sort_order': i},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+    _menuChanged();
   }
 
   // ---------- Settings ----------

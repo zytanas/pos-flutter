@@ -72,6 +72,12 @@ class AppSizes {
   /// The size/add-on picker on the order screen.
   static const double optionsDialogWidth = 560;
 
+  /// Menu management (Menu management.png): the categories column on the
+  /// left, each category row in it, and the minimum height of an item row.
+  static const double categoryColumnWidth = 220;
+  static const double categoryRowHeight = 48;
+  static const double manageItemRowHeight = 72;
+
   /// The amber "Owner mode" pill (Menu management.png).
   static const double ownerBadgeHeight = 32;
 

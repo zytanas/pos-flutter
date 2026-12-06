@@ -277,6 +277,37 @@ void main() {
   });
 
   test(
+    'sold out and the new item order are saved, and tell listeners',
+    () async {
+      final db = openDb();
+      final before = await db.getMenu();
+      var changes = 0;
+      db.menuRevision.addListener(() => changes++);
+
+      await db.setItemAvailable('cof-cappuccino', isAvailable: false);
+      expect(changes, 1);
+
+      // Move the last item to the top.
+      final ids = [for (final item in before.items) item.id];
+      final reordered = [ids.last, ...ids.take(ids.length - 1)];
+      await db.reorderMenuItems(reordered);
+      expect(changes, 2);
+      await db.close();
+
+      // Both survive a restart.
+      final again = openDb();
+      final menu = await again.getMenu();
+      expect(menu.items.map((item) => item.id), reordered);
+      final cappuccino = menu.items.firstWhere((i) => i.id == 'cof-cappuccino');
+      expect(cappuccino.isAvailable, isFalse);
+      expect(menu.items.where((i) => !i.isAvailable), hasLength(1));
+      // Sizes and add-ons are untouched.
+      expect(cappuccino.sizes.length, 2);
+      await again.close();
+    },
+  );
+
+  test(
     'insertSale saves the sale with its items, and it survives a restart',
     () async {
       final db = openDb();

@@ -60,13 +60,32 @@ class _OrderScreenState extends State<OrderScreen> {
   void initState() {
     super.initState();
     _loadMenu();
+    // When the owner changes the menu (Menu management), load it again so
+    // the grid shows the new prices, order and sold-out items.
+    //
+    // Flutter note: a ValueNotifier is a value you can "watch", like a Vue
+    // ref with a watcher. addListener registers the function to call.
+    widget.databaseService.menuRevision.addListener(_onMenuChanged);
   }
 
-  Future<void> _loadMenu() async {
-    setState(() {
-      _isLoadingMenu = true;
-      _menuLoadFailed = false;
-    });
+  @override
+  void dispose() {
+    // Stop watching when this screen goes away (like removing an event
+    // listener in Vue's beforeUnmount).
+    widget.databaseService.menuRevision.removeListener(_onMenuChanged);
+    super.dispose();
+  }
+
+  /// Reloads quietly: no spinner, so the grid doesn't flash.
+  void _onMenuChanged() => _loadMenu(showSpinner: false);
+
+  Future<void> _loadMenu({bool showSpinner = true}) async {
+    if (showSpinner) {
+      setState(() {
+        _isLoadingMenu = true;
+        _menuLoadFailed = false;
+      });
+    }
     try {
       // Dart note: inside the State class, `widget` is the OrderScreen
       // itself, so `widget.databaseService` reads its field (like reading a
@@ -76,6 +95,12 @@ class _OrderScreenState extends State<OrderScreen> {
       setState(() {
         _menu = menu;
         _isLoadingMenu = false;
+        _menuLoadFailed = false;
+        // If the selected tab's category is gone, go back to "All".
+        if (_selectedCategoryId != null &&
+            !menu.categories.any((c) => c.id == _selectedCategoryId)) {
+          _selectedCategoryId = null;
+        }
       });
     } catch (error, stackTrace) {
       // Dart note: `catch (error, stackTrace)` works like JS try/catch, and
