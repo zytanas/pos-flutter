@@ -138,7 +138,9 @@ class CartPanel extends StatelessWidget {
         return CartItemCard(
           // A key helps Flutter keep each card matched to the right item
           // when cards are added or removed (like `:key` in a Vue v-for).
-          key: ValueKey(cartItem.menuItem.id),
+          // ObjectKey uses the cart line itself, because one item can have
+          // several lines (one per size).
+          key: ObjectKey(cartItem),
           cartItem: cartItem,
           onIncrease: () => onIncrease(cartItem),
           onDecrease: () => onDecrease(cartItem),

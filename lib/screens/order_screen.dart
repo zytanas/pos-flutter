@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/models/cart_item.dart';
+import 'package:pos_flutter/models/menu.dart';
 import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
@@ -34,9 +35,8 @@ class OrderScreen extends StatefulWidget {
 }
 
 class _OrderScreenState extends State<OrderScreen> {
-  static const String _allCategory = 'All';
-
-  String _selectedCategory = _allCategory;
+  /// The selected tab's category id, or null for "All".
+  String? _selectedCategoryId;
   final List<CartItem> _cartItems = [];
 
   /// What's typed in the search field. Empty shows everything.
@@ -47,7 +47,7 @@ class _OrderScreenState extends State<OrderScreen> {
   DateTime? _orderStartedAt;
 
   /// The menu, loaded from the database. Empty until loading finishes.
-  List<MenuItem> _menuItems = [];
+  Menu _menu = Menu.empty;
   bool _isLoadingMenu = true;
   bool _menuLoadFailed = false;
 
@@ -69,10 +69,10 @@ class _OrderScreenState extends State<OrderScreen> {
       // Dart note: inside the State class, `widget` is the OrderScreen
       // itself, so `widget.databaseService` reads its field (like reading a
       // prop in Vue).
-      final items = await widget.databaseService.getMenuItems();
+      final menu = await widget.databaseService.getMenu();
       if (!mounted) return;
       setState(() {
-        _menuItems = items;
+        _menu = menu;
         _isLoadingMenu = false;
       });
     } catch (error, stackTrace) {
@@ -89,21 +89,13 @@ class _OrderScreenState extends State<OrderScreen> {
 
   // ---------- Computed values (getters) ----------
 
-  /// Category tabs, in the order each category first appears in the menu.
-  ///
-  /// Dart note: `{...}` with single values creates a *Set* (a list without
-  /// duplicates that keeps insertion order), like a JS `new Set(...)`.
-  List<String> get _categories => [
-    _allCategory,
-    ...{for (final item in _menuItems) item.category},
-  ];
-
-  /// How many items each tab has, e.g. {'All': 12, 'Coffee': 6}. Counts
-  /// the whole menu, so they don't change while searching.
+  /// How many items each category has, by category id, e.g.
+  /// {'coffee': 6}. Counts the whole menu, so they don't change while
+  /// searching.
   Map<String, int> get _categoryCounts {
-    final counts = <String, int>{_allCategory: _menuItems.length};
-    for (final item in _menuItems) {
-      counts[item.category] = (counts[item.category] ?? 0) + 1;
+    final counts = <String, int>{};
+    for (final item in _menu.items) {
+      counts[item.categoryId] = (counts[item.categoryId] ?? 0) + 1;
     }
     return counts;
   }
@@ -114,10 +106,9 @@ class _OrderScreenState extends State<OrderScreen> {
   /// "Iterable", so we call `.toList()` to get a real List.
   List<MenuItem> get _visibleItems {
     final query = _searchQuery.trim().toLowerCase();
-    return _menuItems.where((item) {
+    return _menu.items.where((item) {
       final inCategory =
-          _selectedCategory == _allCategory ||
-          item.category == _selectedCategory;
+          _selectedCategoryId == null || item.categoryId == _selectedCategoryId;
       final matchesSearch =
           query.isEmpty || item.name.toLowerCase().contains(query);
       return inCategory && matchesSearch;
@@ -132,27 +123,33 @@ class _OrderScreenState extends State<OrderScreen> {
   /// payment dialog, after Charge is pressed.
   int get _total => _subtotal;
 
+  /// How many of [item] are in the cart, all sizes together (the ×N badge).
   int _quantityInCart(MenuItem item) {
+    var quantity = 0;
     for (final cartItem in _cartItems) {
       if (cartItem.menuItem.id == item.id) {
-        return cartItem.quantity;
+        quantity += cartItem.quantity;
       }
     }
-    return 0;
+    return quantity;
   }
 
   // ---------- Cart actions ----------
 
+  /// Adds one of [item] in its default (first) size. The same item in the
+  /// same size adds to the existing line; another size gets its own line.
   void _addToCart(MenuItem item) {
+    final size = item.defaultSize;
     setState(() {
       if (_cartItems.isEmpty) {
         _orderStartedAt = DateTime.now();
       }
       final index = _cartItems.indexWhere(
-        (cartItem) => cartItem.menuItem.id == item.id,
+        (cartItem) =>
+            cartItem.menuItem.id == item.id && cartItem.size.name == size.name,
       );
       if (index == -1) {
-        _cartItems.add(CartItem(menuItem: item));
+        _cartItems.add(CartItem(menuItem: item, size: size));
       } else {
         _cartItems[index].quantity++;
       }
@@ -323,12 +320,13 @@ class _OrderScreenState extends State<OrderScreen> {
             Expanded(child: _buildMenuError())
           else ...[
             CategoryTabs(
-              categories: _categories,
+              categories: _menu.categories,
               counts: _categoryCounts,
-              selectedCategory: _selectedCategory,
-              onSelected: (category) {
+              totalCount: _menu.items.length,
+              selectedCategoryId: _selectedCategoryId,
+              onSelected: (categoryId) {
                 setState(() {
-                  _selectedCategory = category;
+                  _selectedCategoryId = categoryId;
                 });
               },
             ),
@@ -367,6 +365,7 @@ class _OrderScreenState extends State<OrderScreen> {
         final item = items[index];
         return MenuTile(
           item: item,
+          categoryName: _menu.categoryName(item.categoryId),
           quantityInCart: _quantityInCart(item),
           onTap: () => _addToCart(item),
         );

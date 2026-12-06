@@ -126,16 +126,25 @@ class Sale {
   }
 }
 
-/// One line of a saved sale, e.g. "2 × Café Latte @ ₱140.00".
+/// One line of a saved sale, e.g. "2 × Café Latte (Large) + Oat milk
+/// @ ₱195.00".
 ///
-/// The name and price are *copied* from the menu at the time of sale.
-/// If the owner renames an item or changes its price later, old sales still
-/// show what the customer actually paid.
+/// The name, size, add-ons and prices are *copied* from the menu at the time
+/// of sale. If the owner renames an item or changes its price later, old
+/// sales still show what the customer actually paid.
 class SaleItem {
   final String menuItemId;
   final String name;
 
-  /// Price of one, in centavos, at the time of sale.
+  /// "Large", or null when the item has only one size (and for sales saved
+  /// before sizes existed).
+  final String? sizeName;
+
+  /// The add-ons on this line, e.g. Oat milk +₱35. Empty if none.
+  final List<SaleAddOn> addOns;
+
+  /// Price of ONE, in centavos, at the time of sale: the size's price plus
+  /// all its add-ons. (Large ₱160 + Oat milk ₱35 = 19500.)
   final int unitPrice;
   final int quantity;
 
@@ -144,13 +153,19 @@ class SaleItem {
     required this.name,
     required this.unitPrice,
     required this.quantity,
+    this.sizeName,
+    this.addOns = const [],
   });
 
   factory SaleItem.fromCartItem(CartItem cartItem) {
+    final sizeName = cartItem.size.name;
     return SaleItem(
       menuItemId: cartItem.menuItem.id,
       name: cartItem.menuItem.name,
-      unitPrice: cartItem.menuItem.price,
+      // Dart note: `cond ? a : b` works like in JS. An empty size name
+      // (one-size items) is saved as null, meaning "no size".
+      sizeName: sizeName.isEmpty ? null : sizeName,
+      unitPrice: cartItem.unitPrice,
       quantity: cartItem.quantity,
     );
   }
@@ -158,6 +173,7 @@ class SaleItem {
   int get lineTotal => unitPrice * quantity;
 
   /// A row for the `sale_items` table. `saleId` links it to its sale.
+  /// The add-ons go into `sale_item_add_ons` (see DatabaseService).
   ///
   /// `line_total` is saved even though it can be calculated, so future
   /// sales reports can simply use SQL `SUM(line_total)`.
@@ -166,18 +182,43 @@ class SaleItem {
       'sale_id': saleId,
       'menu_item_id': menuItemId,
       'name': name,
+      'size_name': sizeName,
       'unit_price': unitPrice,
       'quantity': quantity,
       'line_total': lineTotal,
     };
   }
 
-  factory SaleItem.fromMap(Map<String, Object?> row) {
+  factory SaleItem.fromMap(
+    Map<String, Object?> row, {
+    List<SaleAddOn> addOns = const [],
+  }) {
     return SaleItem(
       menuItemId: row['menu_item_id'] as String,
       name: row['name'] as String,
+      sizeName: row['size_name'] as String?,
+      addOns: addOns,
       unitPrice: row['unit_price'] as int,
       quantity: row['quantity'] as int,
     );
+  }
+}
+
+/// One add-on on a sold line, copied at the time of sale like the item.
+class SaleAddOn {
+  final String name;
+
+  /// Price of the add-on for ONE item, in centavos.
+  final int price;
+
+  const SaleAddOn({required this.name, required this.price});
+
+  /// A row for the `sale_item_add_ons` table, linked to its sale line.
+  Map<String, Object?> toMap({required int saleItemId}) {
+    return {'sale_item_id': saleItemId, 'name': name, 'price': price};
+  }
+
+  factory SaleAddOn.fromMap(Map<String, Object?> row) {
+    return SaleAddOn(name: row['name'] as String, price: row['price'] as int);
   }
 }

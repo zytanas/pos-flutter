@@ -1,13 +1,21 @@
 import 'package:pos_flutter/models/menu_item.dart';
 
-/// One line in the current order: a menu item and how many of it.
+/// One line in the current order: a menu item in one size, and how many.
+///
+/// Two Café Lattes in different sizes are two separate lines.
 class CartItem {
   final MenuItem menuItem;
+
+  /// The size the customer chose (for one-size items, their only size).
+  final MenuSize size;
 
   /// Not `final`, because the cashier can change it with the − / + buttons.
   int quantity;
 
-  CartItem({required this.menuItem, this.quantity = 1});
+  CartItem({required this.menuItem, required this.size, this.quantity = 1});
+
+  /// The price of one, in centavos.
+  int get unitPrice => size.price;
 
   /// Price × quantity, in centavos.
   ///
@@ -16,5 +24,5 @@ class CartItem {
   /// `cartItem.lineTotal`, without parentheses. Because it is calculated each
   /// time, it can never get out of sync with `quantity`.
   /// The `=>` arrow is shorthand for `{ return ...; }`.
-  int get lineTotal => menuItem.price * quantity;
+  int get lineTotal => unitPrice * quantity;
 }

@@ -52,7 +52,7 @@ void main() {
 
     // Open (and seed) the database on the real clock first. Opening it on
     // the fake clock never finishes.
-    await tester.runAsync(() => db.getMenuItems());
+    await tester.runAsync(() => db.getMenu());
 
     await tester.pumpWidget(PosApp(databaseService: db));
     await pumpUntilFound(tester, find.text('Americano'));
@@ -135,6 +135,8 @@ void main() {
     await tester.pump();
     expect(find.text('Café Latte'), findsOneWidget);
     expect(find.text('Americano'), findsNothing);
+    // Drinks list their sizes under the name.
+    expect(find.text('Regular · Large'), findsWidgets);
 
     await tester.enterText(find.byType(SearchField), 'zzz');
     await tester.pump();
@@ -227,7 +229,7 @@ void main() {
   }
 
   /// Text inside the payment dialog only. Some amounts also appear behind
-  /// it, e.g. ₱155.00 is the Spanish Latte's price on the menu.
+  /// it, e.g. ₱155.00 is the Mocha's price on the menu.
   Finder inDialog(String text) => find.descendant(
     of: find.byType(PaymentDialog),
     matching: find.text(text),
@@ -407,6 +409,8 @@ void main() {
     expect(sale.items.length, 2);
     expect(sale.items[0].name, 'Café Latte');
     expect(sale.items[0].quantity, 2);
+    expect(sale.items[0].sizeName, 'Regular'); // + adds the first size
+    expect(sale.items[1].sizeName, isNull); // Ensaymada has one size
     expect(sale.payment!.method, PaymentMethod.cash);
     expect(sale.payment!.cashReceived, 50000);
     expect(sale.payment!.changeAmount, 15500);

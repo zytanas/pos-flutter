@@ -84,6 +84,79 @@ Future<void> createVersion1Database(String path) async {
   await db.close();
 }
 
+/// Builds a database exactly as version 2 of the app (phases 3–5) left it:
+/// the version 1 tables plus the payment/discount columns on `sales`, with
+/// a menu in three categories (including the old "Add-ons" items) and one
+/// paid sale.
+///
+/// Like version 1 above, this SQL stands for a real tablet's database and
+/// must never change.
+Future<void> createVersion2Database(String path) async {
+  await createVersion1Database(path);
+  final db = await databaseFactoryFfi.openDatabase(
+    path,
+    options: OpenDatabaseOptions(
+      version: 2,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        for (final column in [
+          'payment_method TEXT',
+          'cash_received INTEGER',
+          'change_amount INTEGER',
+          'discount_type TEXT',
+          'discount_amount INTEGER NOT NULL DEFAULT 0',
+          'discount_name TEXT',
+          'discount_id_number TEXT',
+          'gcash_reference TEXT',
+        ]) {
+          await db.execute('ALTER TABLE sales ADD COLUMN $column');
+        }
+      },
+    ),
+  );
+
+  // More of the owner's menu. sort_order decides the order, not the order
+  // of inserting: Pastries (1) comes before the Add-ons (2, 3).
+  await db.insert('menu_items', {
+    'id': 'add-oat',
+    'name': 'Oat Milk',
+    'price': 3500,
+    'category': 'Add-ons',
+    'sort_order': 3,
+  });
+  await db.insert('menu_items', {
+    'id': 'pas-pandesal',
+    'name': 'Pandesal',
+    'price': 1000,
+    'category': 'Pastries',
+    'sort_order': 1,
+  });
+  await db.insert('menu_items', {
+    'id': 'add-shot',
+    'name': 'Extra Shot',
+    'price': 3000,
+    'category': 'Add-ons',
+    'sort_order': 2,
+  });
+  await db.insert('sales', {
+    'id': 2,
+    'created_at': DateTime(2026, 12, 1, 9).millisecondsSinceEpoch,
+    'subtotal': 12000,
+    'total': 12000,
+    'payment_method': 'gcash',
+    'change_amount': 0,
+    'gcash_reference': '555',
+  });
+  await db.insert('sale_items', {
+    'sale_id': 2,
+    'menu_item_id': 'add-oat',
+    'name': 'Oat Milk',
+    'unit_price': 3500,
+    'quantity': 1,
+    'line_total': 3500,
+  });
+  await db.close();
+}
+
 /// Opens the file without running any upgrade, to look at it directly.
 Future<Database> openRaw(String path) {
   return databaseFactoryFfi.openDatabase(
@@ -92,16 +165,40 @@ Future<Database> openRaw(String path) {
   );
 }
 
-/// The `sales` columns as "name type notnull default" lines, for comparing
-/// two databases' table layouts.
-Future<List<String>> salesColumns(String path) async {
+/// The whole table layout as text: every table's columns ("name type
+/// notnull default primary-key"), its links to other tables and its
+/// indexes. Two databases with the same layout give the same list.
+Future<List<String>> schema(String path) async {
   final db = await openRaw(path);
-  final rows = await db.rawQuery('PRAGMA table_info(sales)');
+  final tables = await db.rawQuery(
+    "SELECT name FROM sqlite_master WHERE type = 'table' "
+    "AND name NOT LIKE 'sqlite_%' ORDER BY name",
+  );
+  final lines = <String>[];
+  for (final table in tables) {
+    final name = table['name'];
+    for (final c in await db.rawQuery('PRAGMA table_info($name)')) {
+      lines.add(
+        '$name.${c['name']} ${c['type']} ${c['notnull']} '
+        '${c['dflt_value']} pk${c['pk']}',
+      );
+    }
+    for (final f in await db.rawQuery('PRAGMA foreign_key_list($name)')) {
+      lines.add(
+        '$name.${f['from']} -> ${f['table']}.${f['to']} '
+        'on delete ${f['on_delete']}',
+      );
+    }
+  }
+  final indexes = await db.rawQuery(
+    "SELECT tbl_name, name FROM sqlite_master WHERE type = 'index' "
+    "AND name NOT LIKE 'sqlite_%' ORDER BY name",
+  );
+  for (final index in indexes) {
+    lines.add('index ${index['name']} on ${index['tbl_name']}');
+  }
   await db.close();
-  return [
-    for (final row in rows)
-      '${row['name']} ${row['type']} ${row['notnull']} ${row['dflt_value']}',
-  ];
+  return lines;
 }
 
 void main() {
@@ -122,27 +219,60 @@ void main() {
   DatabaseService openDb() =>
       DatabaseService(factory: databaseFactoryFfi, path: dbPath);
 
-  test(
-    'first launch seeds the sample menu, in order, with centavo prices',
-    () async {
-      final db = openDb();
-      final items = await db.getMenuItems();
+  test('first launch seeds the sample menu, in order', () async {
+    final db = openDb();
+    final menu = await db.getMenu();
 
-      expect(items.length, sampleMenu.length);
-      expect(items.first.name, 'Americano');
-      expect(items.first.price, 12000); // ₱120.00
-      expect(items.map((item) => item.id), sampleMenu.map((item) => item.id));
-      await db.close();
-    },
-  );
+    expect(menu.categories.map((c) => c.name), [
+      'Coffee',
+      'Non-Coffee',
+      'Pastries',
+    ]);
+    expect(
+      menu.items.map((item) => item.id),
+      sampleMenu.items.map((item) => item.id),
+    );
+    expect(menu.addOns.map((a) => a.name), [
+      'Extra shot',
+      'Oat milk',
+      'Vanilla syrup',
+      'Warmed',
+    ]);
+
+    // A drink: two sizes with centavo prices, and its add-ons.
+    final americano = menu.items.first;
+    expect(americano.name, 'Americano');
+    expect(americano.categoryId, 'coffee');
+    expect(americano.sizes.map((s) => (s.name, s.price)), [
+      ('Regular', 12000), // ₱120.00
+      ('Large', 14000),
+    ]);
+    expect(americano.sizeSummary, 'Regular · Large');
+    expect(menu.addOnsFor(americano).map((a) => a.name), [
+      'Extra shot',
+      'Oat milk',
+      'Vanilla syrup',
+    ]);
+    expect(americano.isAvailable, isTrue);
+
+    // A pastry: one unnamed size, so the tile shows the category instead.
+    final ensaymada = menu.items.firstWhere((i) => i.name == 'Ensaymada');
+    expect(ensaymada.sizes.single.price, 6500);
+    expect(ensaymada.sizeSummary, isNull);
+    expect(menu.categoryName(ensaymada.categoryId), 'Pastries');
+    expect(menu.addOnsFor(ensaymada).single.price, 0); // Warmed
+    await db.close();
+  });
 
   test('reopening the database does not seed the menu again', () async {
     final first = openDb();
-    await first.getMenuItems();
+    await first.getMenu();
     await first.close();
 
     final second = openDb();
-    expect((await second.getMenuItems()).length, sampleMenu.length);
+    final menu = await second.getMenu();
+    expect(menu.items.length, sampleMenu.items.length);
+    expect(menu.categories.length, sampleMenu.categories.length);
     await second.close();
   });
 
@@ -185,11 +315,67 @@ void main() {
       expect(saved.items.map((item) => item.name), ['Café Latte', 'Ensaymada']);
       expect(saved.items.first.unitPrice, 14000);
       expect(saved.items.first.lineTotal, 28000);
+      expect(saved.items.first.sizeName, isNull);
+      expect(saved.items.first.addOns, isEmpty);
 
       expect(await reopened.getSale(999), isNull);
       await reopened.close();
     },
   );
+
+  test('sizes and add-ons of sold items are saved and read back', () async {
+    final db = openDb();
+    SaleItem latte(int quantity) => SaleItem(
+      menuItemId: 'cof-latte',
+      name: 'Café Latte',
+      sizeName: 'Large',
+      addOns: const [
+        SaleAddOn(name: 'Oat milk', price: 3500),
+        SaleAddOn(name: 'Extra shot', price: 4000),
+      ],
+      unitPrice: 23500, // ₱160 + ₱35 + ₱40
+      quantity: quantity,
+    );
+    // Two sales, so each line must get only its own add-ons back.
+    await db.insertSale(
+      Sale(
+        createdAt: DateTime(2026, 12, 6, 9),
+        subtotal: 23500,
+        total: 23500,
+        items: [latte(1)],
+      ),
+    );
+    final id = await db.insertSale(
+      Sale(
+        createdAt: DateTime(2026, 12, 6, 10),
+        subtotal: 53500,
+        total: 53500,
+        items: [
+          latte(2),
+          const SaleItem(
+            menuItemId: 'pas-ensaymada',
+            name: 'Ensaymada',
+            unitPrice: 6500,
+            quantity: 1,
+          ),
+        ],
+      ),
+    );
+    await db.close();
+
+    final reopened = openDb();
+    final sale = (await reopened.getSale(id))!;
+    final first = sale.items.first;
+    expect(first.sizeName, 'Large');
+    expect(first.addOns.map((a) => (a.name, a.price)), [
+      ('Oat milk', 3500),
+      ('Extra shot', 4000),
+    ]);
+    expect(first.lineTotal, 47000);
+    expect(sale.items.last.sizeName, isNull);
+    expect(sale.items.last.addOns, isEmpty);
+    await reopened.close();
+  });
 
   test('payment and discount details are saved and read back', () async {
     final db = openDb();
@@ -252,20 +438,29 @@ void main() {
     test('keeps existing sales and menu, and adds the new columns', () async {
       await createVersion1Database(dbPath);
 
-      // Opening with the current app runs the upgrade.
+      // Opening with the current app runs every upgrade step (1→2→3).
       final db = openDb();
 
-      // The owner's menu is untouched and the sample menu is NOT added.
-      final menu = await db.getMenuItems();
-      expect(menu.map((item) => item.name), ['Kapeng Barako']);
+      // The owner's menu is kept and the sample menu is NOT added. The item
+      // keeps its price as its only size, and its category.
+      final menu = await db.getMenu();
+      final kape = menu.items.single;
+      expect(kape.name, 'Kapeng Barako');
+      expect(kape.sizes.single.price, 9000);
+      expect(kape.sizes.single.name, '');
+      expect(menu.categoryName(kape.categoryId), 'Coffee');
+      expect(kape.isAvailable, isTrue);
+      expect(menu.addOns, isEmpty);
 
       // The old sale is all there. Its payment is unknown (null), and it
-      // had no discount.
+      // had no discount, size or add-ons.
       final oldSale = (await db.getSale(1))!;
       expect(oldSale.createdAt, DateTime(2026, 11, 30, 8, 15));
       expect(oldSale.total, 18000);
       expect(oldSale.items.single.name, 'Kapeng Barako');
       expect(oldSale.items.single.quantity, 2);
+      expect(oldSale.items.single.sizeName, isNull);
+      expect(oldSale.items.single.addOns, isEmpty);
       expect(oldSale.payment, isNull);
       expect(oldSale.discount, isNull);
       expect(oldSale.discountAmount, 0);
@@ -292,30 +487,102 @@ void main() {
       expect(newSale.discount!.type, DiscountType.pwd);
       await db.close();
 
-      // The file now says version 2, so the upgrade won't run again.
+      // The file now says version 3, so the upgrade won't run again.
       final raw = await openRaw(dbPath);
-      expect(await raw.getVersion(), 2);
+      expect(await raw.getVersion(), 3);
       await raw.close();
     });
 
-    test('ends with the same sales columns as a fresh install', () async {
+    test('ends with the same table layout as a fresh install', () async {
       await createVersion1Database(dbPath);
       final db = openDb();
-      await db.getMenuItems(); // runs the upgrade
+      await db.getMenu(); // runs the upgrade
       await db.close();
-      final upgraded = await salesColumns(dbPath);
+      final upgraded = await schema(dbPath);
 
       final freshPath = '${tempDir.path}${Platform.pathSeparator}fresh.db';
       final fresh = DatabaseService(
         factory: databaseFactoryFfi,
         path: freshPath,
       );
-      await fresh.getMenuItems(); // creates the database
+      await fresh.getMenu(); // creates the database
       await fresh.close();
 
-      expect(upgraded, await salesColumns(freshPath));
-      expect(upgraded, contains('discount_amount INTEGER 1 0'));
-      expect(upgraded, contains('gcash_reference TEXT 0 null'));
+      expect(upgraded, await schema(freshPath));
+      expect(upgraded, contains('sales.discount_amount INTEGER 1 0 pk0'));
+      expect(upgraded, contains('sale_items.size_name TEXT 0 null pk0'));
+      expect(
+        upgraded,
+        contains(
+          'menu_item_sizes.menu_item_id -> menu_items.id on delete CASCADE',
+        ),
+      );
+    });
+  });
+
+  group('upgrade from version 2', () {
+    test('turns categories into a list, keeps every item and sale', () async {
+      await createVersion2Database(dbPath);
+      final db = openDb();
+
+      final menu = await db.getMenu();
+      // Categories in the order they first appeared in the menu.
+      expect(menu.categories.map((c) => c.name), [
+        'Coffee',
+        'Pastries',
+        'Add-ons',
+      ]);
+      // Items in their old order, each with its old price as its one size.
+      expect(menu.items.map((i) => (i.name, i.sizes.single.price)), [
+        ('Kapeng Barako', 9000),
+        ('Pandesal', 1000),
+        ('Extra Shot', 3000),
+        ('Oat Milk', 3500),
+      ]);
+      expect(menu.items.map((i) => menu.categoryName(i.categoryId)), [
+        'Coffee',
+        'Pastries',
+        'Add-ons',
+        'Add-ons',
+      ]);
+
+      // Both old sales are still there, with their payment.
+      final gcashSale = (await db.getSale(2))!;
+      expect(gcashSale.payment!.method, PaymentMethod.gcash);
+      expect(gcashSale.payment!.gcashReference, '555');
+      expect(gcashSale.items.single.name, 'Oat Milk');
+      expect((await db.getSale(1))!.items.single.name, 'Kapeng Barako');
+
+      // New sales continue the numbering.
+      expect(
+        await db.insertSale(
+          Sale(
+            createdAt: DateTime(2026, 12, 6),
+            subtotal: 0,
+            total: 0,
+            items: const [],
+          ),
+        ),
+        3,
+      );
+      await db.close();
+    });
+
+    test('ends with the same table layout as a fresh install', () async {
+      await createVersion2Database(dbPath);
+      final db = openDb();
+      await db.getMenu();
+      await db.close();
+
+      final freshPath = '${tempDir.path}${Platform.pathSeparator}fresh.db';
+      final fresh = DatabaseService(
+        factory: databaseFactoryFfi,
+        path: freshPath,
+      );
+      await fresh.getMenu();
+      await fresh.close();
+
+      expect(await schema(dbPath), await schema(freshPath));
     });
   });
 }

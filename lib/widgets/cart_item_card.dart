@@ -57,7 +57,7 @@ class CartItemCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '${formatPeso(item.price)} each',
+                  '${formatPeso(cartItem.unitPrice)} each',
                   style: AppTextStyles.caption.tabular,
                 ),
               ),

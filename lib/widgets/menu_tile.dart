@@ -13,7 +13,7 @@ import 'package:pos_flutter/widgets/count_badge.dart';
 ///
 /// ```
 ///   Spanish Latte     [×2]
-///   Coffee
+///   Regular · Large
 ///
 ///   ₱160.00            [+]
 /// ```
@@ -22,6 +22,9 @@ import 'package:pos_flutter/widgets/count_badge.dart';
 /// The amber ×N badge shows how many are already in the cart.
 class MenuTile extends StatelessWidget {
   final MenuItem item;
+
+  /// Shown under the name when the item has only one size ("Pastries").
+  final String categoryName;
 
   /// How many of this item are in the cart (0 = not in cart).
   final int quantityInCart;
@@ -33,6 +36,7 @@ class MenuTile extends StatelessWidget {
   const MenuTile({
     super.key,
     required this.item,
+    required this.categoryName,
     required this.onTap,
     this.quantityInCart = 0,
   });
@@ -71,17 +75,22 @@ class MenuTile extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: AppSpacing.s4),
-              // The design shows sizes here ("Regular · Large"). Items get
-              // sizes in phase 6 (menu management); until then, show the
-              // category.
-              Text(item.category, style: AppTextStyles.caption),
+              // Sizes ("Regular · Large"), or the category for one-size
+              // items like pastries.
+              Text(
+                item.sizeSummary ?? categoryName,
+                style: AppTextStyles.caption,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               // Spacer pushes the price row to the bottom of the tile.
               const Spacer(),
               Row(
                 children: [
                   Expanded(
                     child: Text(
-                      formatPeso(item.price),
+                      // The first (default) size's price.
+                      formatPeso(item.defaultSize.price),
                       style: AppTextStyles.heading.tabular,
                     ),
                   ),
