@@ -1,56 +1,87 @@
-/// Spacing and size values, so layouts stay consistent.
+/// Spacing steps (4px grid) and fixed component sizes.
+///
+/// The names are the pixel values, so `AppSpacing.s16` is the "16" from the
+/// Figma spacing tokens. Only use these steps for gaps and padding.
 ///
 /// Dart note: `double` is a decimal number. Flutter measures sizes in
-/// "logical pixels" (like CSS px), so 16.0 here is similar to 16px.
+/// "logical pixels" (like CSS px), so 16 here is similar to 16px.
 class AppSpacing {
   AppSpacing._();
 
-  static const double xs = 4;
-  static const double sm = 8;
-  static const double md = 16;
-  static const double lg = 24;
-  static const double xl = 32;
+  static const double s4 = 4;
+  static const double s8 = 8;
+  static const double s12 = 12;
+  static const double s16 = 16;
+  static const double s24 = 24;
+  static const double s32 = 32;
 
-  /// Smallest size for anything a cashier taps (see UI guidelines).
+  // ===================================================================
+  // LEGACY names, used by screens built before phase 5. Deleted once
+  // steps 3–5 rebuild those screens. Don't use them in new code.
+  // ===================================================================
+  static const double xs = s4;
+  static const double sm = s8;
+  static const double md = s16;
+  static const double lg = s24;
+  static const double xl = s32;
   static const double minTapTarget = 56;
-
-  /// Height of the big "Charge" button.
-  static const double chargeButtonHeight = 72;
-
+  static const double chargeButtonHeight = AppSizes.buttonLarge;
   static const double radius = 12;
-
-  /// The menu grid takes about 65% of the width, the cart about 35%.
-  /// Flutter's `flex` works like CSS `flex-grow`.
   static const int menuFlex = 65;
   static const int cartFlex = 35;
-
-  /// Max width of one menu tile. The grid fits as many columns as it can.
   static const double menuTileMaxWidth = 200;
-
-  /// Max width of the payment dialog. Wide enough for the totals on the
-  /// left and the cash display, keypad and quick bill buttons on the right.
   static const double paymentDialogMaxWidth = 1180;
-
-  /// Height of the "Cash received" and "Change" boxes in the payment dialog.
   static const double cashDisplayHeight = 100;
-
-  /// Gap between keys on the number keypad.
-  static const double keypadGap = 8;
-
-  /// Height of the keypad + quick bill buttons block in the payment dialog.
-  /// 5 quick buttons × 56 + 4 gaps × 8 = 312. The keypad's 4 rows share the
-  /// same height, so each key is 72px tall.
+  static const double keypadGap = s8;
   static const double cashKeypadHeight = 312;
-
-  /// Width of the quick bill buttons column next to the keypad.
   static const double quickCashColumnWidth = 150;
-
-  /// Space around the text on the receipt preview "paper".
   static const double receiptPaperPadding = 20;
-
-  /// Width of the "New Order" button on the order-complete screen.
   static const double newOrderButtonWidth = 360;
-
-  /// Width of the "View Receipt" button next to it.
   static const double viewReceiptButtonWidth = 300;
+}
+
+/// Fixed sizes of components (heights, widths, icon sizes).
+class AppSizes {
+  AppSizes._();
+
+  /// Square icon buttons (+, −, edit, delete).
+  static const double iconButton = 44;
+
+  /// Small buttons and controls: quick bill buttons, category tabs,
+  /// search field, small segmented controls.
+  static const double buttonSmall = 44;
+
+  /// Regular main action buttons (Cancel, Hold, Print receipt).
+  static const double button = 52;
+
+  /// The biggest money actions (Charge, Confirm payment, New order).
+  static const double buttonLarge = 56;
+
+  /// Text inputs.
+  static const double input = 48;
+
+  /// Number keypad keys.
+  static const double keypadKey = 54;
+
+  /// Navigation rail.
+  static const double navRailWidth = 84;
+
+  /// Cart panel on the order screen.
+  static const double cartPanelWidth = 400;
+
+  /// Icons inside buttons and inputs.
+  static const double icon = 20;
+
+  /// Icons in the navigation rail and the keypad's backspace.
+  static const double iconLarge = 24;
+
+  /// On/off switch.
+  static const double switchWidth = 48;
+  static const double switchHeight = 28;
+
+  /// Gap between the switch track and its round thumb.
+  static const double switchThumbInset = 3;
+
+  /// Thin lines: borders and dividers.
+  static const double borderWidth = 1;
 }

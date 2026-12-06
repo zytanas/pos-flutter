@@ -135,16 +135,23 @@ void main() {
       tester.widget<FilledButton>(confirmButton()).onPressed != null;
 
   /// Taps keys on the payment dialog's number keypad, in order.
-  /// "⌫" is backspace; anything else is the key's label ("5", "00", "Clear").
+  /// "⌫" is backspace, "Clear" is a long-press on backspace; anything else
+  /// is the key's label ("5", "00").
   Future<void> tapKeys(WidgetTester tester, List<String> keys) async {
+    final backspace = find.byIcon(Icons.backspace_outlined);
     for (final key in keys) {
-      final finder = key == '⌫'
-          ? find.byIcon(Icons.backspace_outlined)
-          : find.descendant(
-              of: find.byType(NumberKeypad),
-              matching: find.text(key),
-            );
-      await tester.tap(finder);
+      if (key == 'Clear') {
+        await tester.longPress(backspace);
+      } else {
+        await tester.tap(
+          key == '⌫'
+              ? backspace
+              : find.descendant(
+                  of: find.byType(NumberKeypad),
+                  matching: find.text(key),
+                ),
+        );
+      }
       await tester.pump();
     }
   }
