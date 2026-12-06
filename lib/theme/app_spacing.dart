@@ -78,6 +78,12 @@ class AppSizes {
   static const double categoryRowHeight = 48;
   static const double manageItemRowHeight = 72;
 
+  /// Messages that pop up at the bottom ("Café Latte saved.").
+  static const double snackBarWidth = 400;
+
+  /// The Edit item panel on the right of Menu management.
+  static const double editPanelWidth = 400;
+
   /// The amber "Owner mode" pill (Menu management.png).
   static const double ownerBadgeHeight = 32;
 

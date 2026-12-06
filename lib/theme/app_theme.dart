@@ -102,6 +102,10 @@ ThemeData buildAppTheme() {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
+      // A card centred at the bottom instead of a full-width bar, so it
+      // doesn't cover the buttons at the bottom of side panels (Save in
+      // Menu management, Charge in the cart).
+      width: AppSizes.snackBarWidth,
       backgroundColor: AppColors.ink,
       contentTextStyle: AppTextStyles.item.copyWith(color: AppColors.onInk),
       shape: RoundedRectangleBorder(borderRadius: AppRadius.card),

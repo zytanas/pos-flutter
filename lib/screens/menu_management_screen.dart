@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/models/menu.dart';
 import 'package:pos_flutter/models/menu_item.dart';
+import 'package:pos_flutter/screens/menu_item_editor.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
@@ -9,6 +10,7 @@ import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/reorder.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/category_list_tile.dart';
+import 'package:pos_flutter/widgets/confirm_dialog.dart';
 import 'package:pos_flutter/widgets/menu_item_row.dart';
 import 'package:pos_flutter/widgets/owner_mode_badge.dart';
 
@@ -21,9 +23,10 @@ import 'package:pos_flutter/widgets/owner_mode_badge.dart';
 /// |  Pastries   | ⠿ Cappuccino          Sold out [  ○]         |
 /// ```
 ///
-/// What works in this step: pick a category, mark items available or sold
-/// out, and drag items to a new place. Adding and editing items (the right
-/// "Edit item" panel) and managing categories come in the next steps.
+/// Pick a category, mark items available or sold out, drag items to a new
+/// place, and tap an item (or "Add item") to open the Edit item panel on
+/// the right (MenuItemEditor). Managing categories and the add-on list
+/// comes in the next step.
 ///
 /// Every change is saved to the database right away; the Order screen
 /// reloads its menu when it hears about it (DatabaseService.menuRevision).
@@ -48,6 +51,16 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
   /// race the first. Dart note: `<String>{}` is an empty Set (like JS `new
   /// Set()`).
   final Set<String> _savingIds = <String>{};
+
+  /// Whether the Edit item panel is showing.
+  bool _editorOpen = false;
+
+  /// The id of the item open in the panel; null for a new item.
+  String? _editingItemId;
+
+  /// True once something was typed or picked in the panel, so closing it
+  /// asks "Discard changes?" first.
+  bool _editorHasChanges = false;
 
   DatabaseService get _db => widget.databaseService;
 
@@ -84,6 +97,14 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
         item,
   ];
 
+  /// The item open in the panel, as it is now (null for a new item).
+  MenuItem? get _editingItem {
+    for (final item in _menu.items) {
+      if (item.id == _editingItemId) return item;
+    }
+    return null;
+  }
+
   int _countIn(String categoryId) =>
       _menu.items.where((item) => item.categoryId == categoryId).length;
 
@@ -104,7 +125,7 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
       debugPrint('Could not save sold out: $error\n$stackTrace');
       if (!mounted) return;
       setState(() => _replaceItem(item));
-      _showError('Could not save "${item.name}". Please try again.');
+      _showMessage('Could not save "${item.name}". Please try again.');
     } finally {
       // Dart note: `finally` runs whether the try worked or threw, as in JS.
       if (mounted) setState(() => _savingIds.remove(item.id));
@@ -127,8 +148,105 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
       debugPrint('Could not save the new order: $error\n$stackTrace');
       if (!mounted) return;
       setState(() => _menu = before);
-      _showError('Could not save the new order. Please try again.');
+      _showMessage('Could not save the new order. Please try again.');
     }
+  }
+
+  // ---------- Edit item panel ----------
+
+  /// If the panel has unsaved changes, asks whether to throw them away.
+  /// Returns true when it's fine to close or switch the panel.
+  Future<bool> _mayLeaveEditor() async {
+    if (!_editorOpen || !_editorHasChanges) return true;
+    return showConfirmDialog(
+      context: context,
+      title: 'Discard changes?',
+      message: "Your changes to this item haven't been saved.",
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
+    );
+  }
+
+  /// Opens [item] in the panel, or a blank new item when [item] is null.
+  Future<void> _openEditor(MenuItem? item) async {
+    final alreadyOpen =
+        _editorOpen && item != null && _editingItemId == item.id;
+    if (alreadyOpen) return;
+    if (!await _mayLeaveEditor() || !mounted) return;
+    setState(() {
+      _editorOpen = true;
+      _editingItemId = item?.id;
+      _editorHasChanges = false;
+    });
+  }
+
+  Future<void> _closeEditor() async {
+    if (!await _mayLeaveEditor() || !mounted) return;
+    setState(_closeEditorNow);
+  }
+
+  /// Call inside setState.
+  void _closeEditorNow() {
+    _editorOpen = false;
+    _editingItemId = null;
+    _editorHasChanges = false;
+  }
+
+  void _markEditorChanged() {
+    if (!_editorHasChanges) setState(() => _editorHasChanges = true);
+  }
+
+  /// Saves the panel's item: adds it if it's new, otherwise updates it.
+  /// On success the panel closes and the list reloads.
+  Future<void> _saveItem(MenuItem item) async {
+    final isNew = _editingItemId == null;
+    try {
+      if (isNew) {
+        await _db.addMenuItem(item);
+      } else {
+        await _db.updateMenuItem(item);
+      }
+    } catch (error, stackTrace) {
+      debugPrint('Could not save menu item: $error\n$stackTrace');
+      if (mounted) {
+        _showMessage('Could not save "${item.name}". Please try again.');
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(_closeEditorNow);
+    await _loadMenu();
+    if (!mounted) return;
+    _showMessage(
+      isNew ? '${item.name} added to the menu.' : '${item.name} saved.',
+    );
+  }
+
+  /// Asks, then deletes [item] from the menu. Past sales keep their copy.
+  Future<void> _deleteItem(MenuItem item) async {
+    final confirmed = await showConfirmDialog(
+      context: context,
+      title: 'Delete ${item.name}?',
+      message:
+          'It will be removed from the menu. Past sales still show it.\n\n'
+          'Only out of stock for now? Turn off "Available today" instead.',
+      confirmLabel: 'Delete item',
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await _db.deleteMenuItem(item.id);
+    } catch (error, stackTrace) {
+      debugPrint('Could not delete menu item: $error\n$stackTrace');
+      if (mounted) {
+        _showMessage('Could not delete "${item.name}". Please try again.');
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(_closeEditorNow);
+    await _loadMenu();
+    if (!mounted) return;
+    _showMessage('${item.name} deleted.');
   }
 
   /// Puts [updated] in place of the item with the same id.
@@ -140,9 +258,12 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
     );
   }
 
-  void _showError(String message) {
+  /// A short message at the bottom of the screen (a "snackbar").
+  /// A new message replaces the one showing, instead of waiting in line.
+  void _showMessage(String message) {
     ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   // ---------- Layout ----------
@@ -160,6 +281,7 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
               child: _buildItemsArea(),
             ),
           ),
+          if (_editorOpen && !_isLoading && !_loadFailed) _buildEditor(),
         ],
       ),
     );
@@ -272,11 +394,13 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
               ),
               const OwnerModeBadge(),
               const SizedBox(width: AppSpacing.s12),
-              // Adding items comes with the Edit item panel (next step).
-              const AppButton(
+              AppButton(
                 label: 'Add item',
                 icon: Icons.add,
-                onPressed: null,
+                // A new item needs a category to go in.
+                onPressed: _menu.categories.isEmpty
+                    ? null
+                    : () => _openEditor(null),
               ),
             ],
           ),
@@ -328,12 +452,36 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
                 ),
               ),
             ),
-            onAvailableChanged: _savingIds.contains(item.id)
-                ? null
-                : (value) => _setAvailable(item, value),
+            onAvailableChanged: _availableHandler(item),
+            onTap: () => _openEditor(item),
+            isSelected: _editorOpen && _editingItemId == item.id,
           ),
         );
       },
+    );
+  }
+
+  /// The switch callback for [item], or null (disabled) while it saves.
+  ValueChanged<bool>? _availableHandler(MenuItem item) {
+    if (_savingIds.contains(item.id)) return null;
+    return (value) => _setAvailable(item, value);
+  }
+
+  Widget _buildEditor() {
+    final item = _editingItem;
+    return MenuItemEditor(
+      // A new key per item: opening another item builds a fresh panel with
+      // that item's values, instead of keeping the old typed text.
+      key: ValueKey(item?.id ?? 'new-item'),
+      item: item,
+      categories: _menu.categories,
+      addOns: _menu.addOns,
+      initialCategoryId: _selectedCategoryId ?? _menu.categories.first.id,
+      onSave: _saveItem,
+      onDelete: item == null ? null : () => _deleteItem(item),
+      onAvailableChanged: item == null ? null : _availableHandler(item),
+      onClose: _closeEditor,
+      onEdited: _markEditorChanged,
     );
   }
 }

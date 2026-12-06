@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -304,18 +306,23 @@ class DatabaseService {
     }
     for (final (i, item) in menu.items.indexed) {
       batch.insert('menu_items', item.toMap(sortOrder: i));
-      for (final (j, size) in item.sizes.indexed) {
-        batch.insert(
-          'menu_item_sizes',
-          size.toMap(menuItemId: item.id, sortOrder: j),
-        );
-      }
-      for (final addOnId in item.addOnIds) {
-        batch.insert('menu_item_add_ons', {
-          'menu_item_id': item.id,
-          'add_on_id': addOnId,
-        });
-      }
+      _insertItemOptions(batch, item);
+    }
+  }
+
+  /// Adds [item]'s sizes and add-on links to [batch].
+  void _insertItemOptions(Batch batch, MenuItem item) {
+    for (final (i, size) in item.sizes.indexed) {
+      batch.insert(
+        'menu_item_sizes',
+        size.toMap(menuItemId: item.id, sortOrder: i),
+      );
+    }
+    for (final addOnId in item.addOnIds) {
+      batch.insert('menu_item_add_ons', {
+        'menu_item_id': item.id,
+        'add_on_id': addOnId,
+      });
     }
   }
 
@@ -503,6 +510,102 @@ class DatabaseService {
       await batch.commit(noResult: true);
     });
     _menuChanged();
+  }
+
+  /// Adds a new item at the end of the menu and returns it with its new id.
+  /// The id of [item] is ignored (pass '').
+  ///
+  /// The item, its sizes and its add-ons are saved in one transaction: all
+  /// of it is saved, or (if anything fails) none of it.
+  Future<MenuItem> addMenuItem(MenuItem item) async {
+    _checkSizes(item);
+    final db = await _db;
+    final saved = item.copyWith(id: _newId('item'));
+    await db.transaction((txn) async {
+      // The next free position: one after the last item.
+      // Dart note: `firstIntValue` reads the single number a query returns.
+      final last = Sqflite.firstIntValue(
+        await txn.rawQuery('SELECT MAX(sort_order) FROM menu_items'),
+      );
+      final batch = txn.batch();
+      batch.insert('menu_items', saved.toMap(sortOrder: (last ?? -1) + 1));
+      _insertItemOptions(batch, saved);
+      await batch.commit(noResult: true);
+    });
+    _menuChanged();
+    return saved;
+  }
+
+  /// Saves the owner's changes to an existing item: name, category, sizes
+  /// and add-ons. Its place in the menu stays the same, and so does sold
+  /// out (that is changed with [setItemAvailable] only).
+  ///
+  /// Sizes and add-on links are replaced as a whole: the old ones are
+  /// deleted and the new ones inserted, in one transaction. Past sales are
+  /// not affected, because they keep their own copy of names and prices.
+  Future<void> updateMenuItem(MenuItem item) async {
+    _checkSizes(item);
+    final db = await _db;
+    await db.transaction((txn) async {
+      final changed = await txn.update(
+        'menu_items',
+        {'name': item.name, 'category_id': item.categoryId},
+        where: 'id = ?',
+        whereArgs: [item.id],
+      );
+      if (changed == 0) {
+        // Dart note: `throw` inside a transaction undoes everything in it.
+        throw StateError('No menu item with id "${item.id}"');
+      }
+      final batch = txn.batch();
+      batch.delete(
+        'menu_item_sizes',
+        where: 'menu_item_id = ?',
+        whereArgs: [item.id],
+      );
+      batch.delete(
+        'menu_item_add_ons',
+        where: 'menu_item_id = ?',
+        whereArgs: [item.id],
+      );
+      _insertItemOptions(batch, item);
+      await batch.commit(noResult: true);
+    });
+    _menuChanged();
+  }
+
+  /// Removes an item from the menu, with its sizes and add-on links
+  /// (ON DELETE CASCADE). Past sales keep their own copy of the item, so
+  /// sales history and reports are not affected.
+  Future<void> deleteMenuItem(String itemId) async {
+    final db = await _db;
+    await db.delete('menu_items', where: 'id = ?', whereArgs: [itemId]);
+    _menuChanged();
+  }
+
+  /// Every item needs at least one size, and prices can't be negative.
+  /// The edit panel checks this too; this is the last line of defence.
+  void _checkSizes(MenuItem item) {
+    if (item.sizes.isEmpty) {
+      throw ArgumentError('"${item.name}" needs at least one size');
+    }
+    if (item.sizes.any((size) => size.price < 0)) {
+      throw ArgumentError('"${item.name}" has a negative price');
+    }
+  }
+
+  /// A new random id like "item-3f9c0a7b12de4e5f".
+  ///
+  /// Random (not 1, 2, 3...) so that ids made on different tablets won't
+  /// clash when cloud sync comes later. Random.secure uses the system's
+  /// strong random numbers.
+  static String _newId(String prefix) {
+    final random = Random.secure();
+    final hex = [
+      for (var i = 0; i < 8; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+    return '$prefix-$hex';
   }
 
   // ---------- Settings ----------

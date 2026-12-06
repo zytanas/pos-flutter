@@ -14,6 +14,7 @@ import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/cart_panel.dart';
 import 'package:pos_flutter/widgets/category_tabs.dart';
+import 'package:pos_flutter/widgets/confirm_dialog.dart';
 import 'package:pos_flutter/widgets/menu_tile.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
 
@@ -277,35 +278,18 @@ class _OrderScreenState extends State<OrderScreen> {
   /// a rush is costly.
   ///
   /// Dart note: `async` / `await` / `Future` work like JS async/await and
-  /// Promise. `showDialog` returns a Future that completes when the dialog
-  /// closes, with the value passed to `Navigator.pop()`.
+  /// Promise. The dialog's Future completes when it closes.
   Future<void> _confirmClearCart() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showConfirmDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Clear this order?'),
-        content: const Text('All items will be removed from the cart.'),
-        actionsPadding: const EdgeInsets.all(AppSpacing.s24),
-        actions: [
-          AppButton(
-            label: 'Cancel',
-            variant: AppButtonVariant.secondary,
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-          ),
-          AppButton(
-            label: 'Clear order',
-            variant: AppButtonVariant.danger,
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-          ),
-        ],
-      ),
+      title: 'Clear this order?',
+      message: 'All items will be removed from the cart.',
+      confirmLabel: 'Clear order',
     );
 
-    // Dart note: `confirmed` is a `bool?` (a bool *or null*) because the
-    // dialog returns null if the cashier taps outside it. `== true` handles
-    // all three cases. `mounted` checks that this screen still exists after
-    // the wait.
-    if (confirmed == true && mounted) {
+    // Dart note: `mounted` checks that this screen still exists after the
+    // wait.
+    if (confirmed && mounted) {
       // Dart note: passing `_resetOrder` (no parentheses) hands over the
       // function itself, the same as `setState(() => _resetOrder())`.
       setState(_resetOrder);

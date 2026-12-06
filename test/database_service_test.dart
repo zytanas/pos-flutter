@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:pos_flutter/models/discount.dart';
+import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/services/database_service.dart';
@@ -306,6 +307,157 @@ void main() {
       await again.close();
     },
   );
+
+  group('editing menu items', () {
+    test('addMenuItem gives a new id and puts the item last', () async {
+      final db = openDb();
+      await db.getMenu();
+      var changes = 0;
+      db.menuRevision.addListener(() => changes++);
+
+      final saved = await db.addMenuItem(
+        const MenuItem(
+          id: '',
+          name: 'Ube Latte',
+          categoryId: 'non-coffee',
+          sizes: [
+            MenuSize(name: 'Regular', price: 15000),
+            MenuSize(name: 'Large', price: 17000),
+          ],
+          addOnIds: ['addon-oat'],
+        ),
+      );
+      expect(changes, 1);
+      expect(saved.id, matches(RegExp(r'^item-[0-9a-f]{16}$')));
+      await db.close();
+
+      final again = openDb();
+      final menu = await again.getMenu();
+      final ube = menu.items.last;
+      expect(ube.id, saved.id);
+      expect(ube.name, 'Ube Latte');
+      expect(ube.categoryId, 'non-coffee');
+      expect(ube.sizes.map((s) => (s.name, s.price)), [
+        ('Regular', 15000),
+        ('Large', 17000),
+      ]);
+      expect(ube.addOnIds, ['addon-oat']);
+      expect(ube.isAvailable, isTrue);
+      expect(menu.items.length, sampleMenu.items.length + 1);
+      await again.close();
+    });
+
+    test('updateMenuItem replaces name, category, sizes and add-ons, '
+        'and keeps its place and sold out', () async {
+      final db = openDb();
+      final before = await db.getMenu();
+      await db.setItemAvailable('cof-latte', isAvailable: false);
+      var changes = 0;
+      db.menuRevision.addListener(() => changes++);
+
+      final latte = before.items.firstWhere((i) => i.id == 'cof-latte');
+      await db.updateMenuItem(
+        latte.copyWith(
+          name: 'Iced Latte',
+          categoryId: 'non-coffee',
+          sizes: const [MenuSize(name: '16 oz', price: 15500)],
+          addOnIds: const ['addon-vanilla'],
+          // Ignored: sold out only changes with setItemAvailable.
+          isAvailable: true,
+        ),
+      );
+      expect(changes, 1);
+
+      final menu = await db.getMenu();
+      final updated = menu.items.firstWhere((i) => i.id == 'cof-latte');
+      expect(updated.name, 'Iced Latte');
+      expect(updated.categoryId, 'non-coffee');
+      expect(updated.sizes.single.name, '16 oz');
+      expect(updated.sizes.single.price, 15500);
+      expect(updated.addOnIds, ['addon-vanilla']);
+      expect(updated.isAvailable, isFalse);
+      // Same place in the menu.
+      expect(
+        menu.items.map((i) => i.id).toList(),
+        before.items.map((i) => i.id).toList(),
+      );
+      await db.close();
+    });
+
+    test('a missing item or an item without sizes is refused, and nothing '
+        'changes', () async {
+      final db = openDb();
+      await db.getMenu();
+      await expectLater(
+        db.updateMenuItem(
+          const MenuItem(
+            id: 'gone',
+            name: 'Gone',
+            categoryId: 'coffee',
+            sizes: [MenuSize(name: '', price: 100)],
+          ),
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        db.addMenuItem(
+          const MenuItem(
+            id: '',
+            name: 'No sizes',
+            categoryId: 'coffee',
+            sizes: [],
+          ),
+        ),
+        throwsArgumentError,
+      );
+      expect((await db.getMenu()).items.length, sampleMenu.items.length);
+      await db.close();
+    });
+
+    test(
+      'deleteMenuItem removes it with its sizes, but past sales stay',
+      () async {
+        final db = openDb();
+        await db.getMenu();
+        final saleId = await db.insertSale(
+          Sale(
+            createdAt: DateTime(2026, 12, 6, 9, 30),
+            subtotal: 14000,
+            total: 14000,
+            items: const [
+              SaleItem(
+                menuItemId: 'cof-latte',
+                name: 'Café Latte',
+                unitPrice: 14000,
+                quantity: 1,
+              ),
+            ],
+          ),
+        );
+
+        await db.deleteMenuItem('cof-latte');
+
+        final menu = await db.getMenu();
+        expect(menu.items.any((i) => i.id == 'cof-latte'), isFalse);
+        expect(menu.items.length, sampleMenu.items.length - 1);
+        final sale = await db.getSale(saleId);
+        expect(sale!.items.single.name, 'Café Latte');
+        await db.close();
+
+        // Its sizes and add-on links went with it (ON DELETE CASCADE).
+        final raw = await databaseFactoryFfi.openDatabase(dbPath);
+        for (final table in ['menu_item_sizes', 'menu_item_add_ons']) {
+          final left = await raw.query(
+            table,
+            where: 'menu_item_id = ?',
+            whereArgs: ['cof-latte'],
+          );
+          expect(left, isEmpty, reason: table);
+        }
+        await raw.close();
+      },
+    );
+  });
 
   test(
     'insertSale saves the sale with its items, and it survives a restart',

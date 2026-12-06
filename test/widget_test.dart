@@ -413,6 +413,130 @@ void main() {
     );
   });
 
+  testWidgets('Edit item panel: edit, discard, add with checks, delete', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await unlockMenu(tester);
+
+    /// The panel's text fields, top to bottom: item name, then each
+    /// size's name and price.
+    Finder field(int index) => find.byType(TextField).at(index);
+
+    Future<void> tapInPanel(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    // --- Edit Café Latte: Large ₱160 → ₱165, no more oat milk. ---
+    await tester.tap(find.text('Café Latte'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit item'), findsOneWidget);
+    expect(tester.widget<TextField>(field(0)).controller!.text, 'Café Latte');
+    await tester.enterText(field(4), '165');
+    await tapInPanel(find.text('Oat milk +₱35'));
+    await tester.tap(find.text('Save changes'));
+    await pumpUntilFound(tester, find.text('Café Latte saved.'));
+    expect(find.text('Edit item'), findsNothing);
+    expect(find.text('Regular ₱140.00 · Large ₱165.00'), findsOneWidget);
+    final edited = (await tester.runAsync(db.getMenu))!.items
+        .firstWhere((i) => i.id == 'cof-latte');
+    expect(edited.sizes.last.price, 16500);
+    expect(edited.addOnIds, ['addon-shot', 'addon-vanilla']);
+
+    // --- Unsaved changes ask before they're thrown away. ---
+    await tester.tap(find.text('Americano'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field(0), 'Americano X');
+    await tester.tap(find.text('Spanish Latte'));
+    await tester.pumpAndSettle();
+    expect(find.text('Discard changes?'), findsOneWidget);
+    await tester.tap(find.text('Keep editing'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field(0)).controller!.text, 'Americano X');
+    await tester.tap(find.bySemanticsLabel('Close'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit item'), findsNothing);
+    expect(find.text('Americano X'), findsNothing);
+
+    // --- Add a new item: the checks first. ---
+    await tester.tap(find.text('Add item'));
+    await tester.pumpAndSettle();
+    expect(find.text('New item'), findsOneWidget);
+    await tester.tap(find.text('Add to menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enter the item name.'), findsOneWidget);
+    expect(find.text('Enter a price.'), findsOneWidget);
+
+    await tester.enterText(field(0), 'Ube Latte');
+    await tapInPanel(find.text('Add size'));
+    await tester.enterText(field(2), '0');
+    await tester.tap(find.text('Add to menu'));
+    await tester.pumpAndSettle();
+    // Two sizes need names; a price must be over zero.
+    expect(find.text('Name this size.'), findsNWidgets(2));
+    expect(find.text('Must be over ₱0.'), findsOneWidget);
+    expect(find.text('Enter the item name.'), findsNothing);
+
+    await tester.enterText(field(1), 'Regular');
+    await tester.enterText(field(2), '150');
+    await tester.enterText(field(3), 'regular');
+    await tester.enterText(field(4), '170.5');
+    await tester.pumpAndSettle();
+    expect(find.text('Already used.'), findsOneWidget);
+    await tester.enterText(field(3), 'Large');
+    // Letters can't be typed into a price.
+    await tester.enterText(field(4), 'abc');
+    expect(tester.widget<TextField>(field(4)).controller!.text, '170.5');
+
+    // Into Non-Coffee instead of the first category.
+    await tapInPanel(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.text('Non-Coffee').last);
+    await tester.pumpAndSettle();
+    await tapInPanel(find.text('Oat milk +₱35'));
+    await tester.tap(find.text('Add to menu'));
+    await pumpUntilFound(tester, find.text('Ube Latte added to the menu.'));
+    // It went last, into Non-Coffee (now 4 items).
+    expect(find.text('13 items · drag to reorder'), findsOneWidget);
+    await tester.tap(find.widgetWithText(CategoryListTile, 'Non-Coffee'));
+    await tester.pumpAndSettle();
+    expect(find.text('Regular ₱150.00 · Large ₱170.50'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.widgetWithText(CategoryListTile, 'Non-Coffee'),
+        matching: find.text('4'),
+      ),
+      findsOneWidget,
+    );
+
+    // --- The Order screen has the changes. ---
+    await goTo(tester, 'Order');
+    await pumpUntilFound(tester, find.text('Café Latte'));
+    await tester.tap(find.text('Café Latte'));
+    await tester.pumpAndSettle();
+    expect(find.text('Large ₱165'), findsOneWidget);
+    expect(find.textContaining('Oat milk'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // --- Delete it again. ---
+    await goTo(tester, 'Menu');
+    await tester.tap(find.text('Ube Latte'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Ube Latte?'), findsOneWidget);
+    await tester.tap(find.text('Delete item'));
+    await pumpUntilFound(tester, find.text('Ube Latte deleted.'));
+    expect(find.text('3 items · drag to reorder'), findsOneWidget);
+    expect(find.text('Ube Latte'), findsNothing);
+    expect(find.text('Edit item'), findsNothing);
+  });
+
   /// Adds 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00, then
   /// presses Charge to open the payment dialog.
   Future<void> addOrderAndCharge(WidgetTester tester) async {

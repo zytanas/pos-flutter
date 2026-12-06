@@ -41,6 +41,13 @@ class AppTextField extends StatelessWidget {
   /// Right-aligns the text (useful for prices).
   final TextAlign textAlign;
 
+  /// Fixed text before what is typed, e.g. '₱' in a price field.
+  final String? prefixText;
+
+  /// What screen readers say for a field with no visible [label], e.g.
+  /// "Price of Large".
+  final String? semanticLabel;
+
   const AppTextField({
     super.key,
     this.label,
@@ -56,6 +63,8 @@ class AppTextField extends StatelessWidget {
     this.enabled = true,
     this.autofocus = false,
     this.textAlign = TextAlign.start,
+    this.prefixText,
+    this.semanticLabel,
   });
 
   @override
@@ -74,6 +83,8 @@ class AppTextField extends StatelessWidget {
       style: AppTextStyles.input,
       decoration: InputDecoration(
         hintText: hintText,
+        prefixText: prefixText,
+        prefixStyle: AppTextStyles.input.copyWith(color: AppColors.muted),
         errorText: errorText,
         errorStyle: AppTextStyles.caption.copyWith(color: AppColors.danger),
         // The rest (white fill, borders, radius) comes from the
@@ -90,7 +101,11 @@ class AppTextField extends StatelessWidget {
     // non-null between the check and the use. Copying it into a local
     // variable lets the `if` "promote" it to a plain String.
     final label = this.label;
-    if (label == null) return field;
+    if (label == null) {
+      final semanticLabel = this.semanticLabel;
+      if (semanticLabel == null) return field;
+      return Semantics(label: semanticLabel, child: field);
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,

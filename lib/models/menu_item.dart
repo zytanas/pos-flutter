@@ -43,6 +43,7 @@ class MenuItem {
   /// A copy with some fields replaced, e.g.
   /// `item.copyWith(isAvailable: false)` for "sold out". See Menu.copyWith.
   MenuItem copyWith({
+    String? id,
     String? name,
     String? categoryId,
     List<MenuSize>? sizes,
@@ -50,7 +51,7 @@ class MenuItem {
     bool? isAvailable,
   }) {
     return MenuItem(
-      id: id,
+      id: id ?? this.id,
       name: name ?? this.name,
       categoryId: categoryId ?? this.categoryId,
       sizes: sizes ?? this.sizes,
