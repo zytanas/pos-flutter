@@ -7,6 +7,14 @@ String formatPeso(int centavos) {
   return '$sign₱${formatAmount(centavos.abs())}';
 }
 
+/// Like [formatPeso] but drops ".00" from whole pesos: 3500 → "₱35",
+/// 100000 → "₱1,000", 3550 → "₱35.50". For short labels like "Oat milk
+/// +₱35" and quick bill buttons, never for totals.
+String formatPesoCompact(int centavos) {
+  final text = formatPeso(centavos);
+  return centavos % 100 == 0 ? text.substring(0, text.length - 3) : text;
+}
+
 /// Like [formatPeso] but without the ₱ sign: 123450 → "1,234.50",
 /// -2500 → "-25.00".
 ///

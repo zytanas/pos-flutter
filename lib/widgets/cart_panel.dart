@@ -33,6 +33,9 @@ class CartPanel extends StatelessWidget {
   final ValueChanged<CartItem> onIncrease;
   final ValueChanged<CartItem> onDecrease;
   final ValueChanged<CartItem> onRemove;
+
+  /// The pencil on a line: change its size or add-ons.
+  final ValueChanged<CartItem> onEdit;
   final VoidCallback onClear;
   final VoidCallback onCharge;
 
@@ -48,6 +51,7 @@ class CartPanel extends StatelessWidget {
     required this.onIncrease,
     required this.onDecrease,
     required this.onRemove,
+    required this.onEdit,
     required this.onClear,
     required this.onCharge,
     required this.onChargeWithDiscount,
@@ -145,6 +149,8 @@ class CartPanel extends StatelessWidget {
           onIncrease: () => onIncrease(cartItem),
           onDecrease: () => onDecrease(cartItem),
           onRemove: () => onRemove(cartItem),
+          // Only items with sizes or add-ons have something to edit.
+          onEdit: cartItem.menuItem.hasOptions ? () => onEdit(cartItem) : null,
         );
       },
     );

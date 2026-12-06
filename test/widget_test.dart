@@ -58,6 +58,21 @@ void main() {
     await pumpUntilFound(tester, find.text('Americano'));
   }
 
+  /// The "Add to order · ₱…" button in the size/add-on picker.
+  Finder addToOrderButton() => find.textContaining('Add to order');
+
+  /// Taps a menu tile (or its + button, via [tile]). Drinks open the
+  /// size/add-on picker: this keeps the default choice (Regular, no
+  /// add-ons) and taps "Add to order". Pastries are added straight away.
+  Future<void> addItem(WidgetTester tester, String name, {Finder? tile}) async {
+    await tester.tap(tile ?? find.text(name).first);
+    await tester.pumpAndSettle();
+    if (addToOrderButton().evaluate().isNotEmpty) {
+      await tester.tap(addToOrderButton());
+      await tester.pumpAndSettle();
+    }
+  }
+
   group('formatPeso', () {
     test('formats centavos as pesos', () {
       expect(formatPeso(0), '₱0.00');
@@ -82,9 +97,8 @@ void main() {
     expect(find.text('Charge ₱0.00'), findsOneWidget);
 
     // Tap Café Latte twice → quantity 2, total ₱280.00.
-    await tester.tap(find.text('Café Latte'));
-    await tester.tap(find.text('Café Latte').first);
-    await tester.pump();
+    await addItem(tester, 'Café Latte');
+    await addItem(tester, 'Café Latte');
     expect(find.text('Charge ₱280.00'), findsOneWidget);
 
     // The tile shows an amber ×2 badge; the cart header shows the start
@@ -147,8 +161,11 @@ void main() {
     expect(find.text('Americano'), findsOneWidget);
 
     // The + on a tile adds it too; the red button removes the line.
-    await tester.tap(find.bySemanticsLabel('Add Americano'));
-    await tester.pump();
+    await addItem(
+      tester,
+      'Americano',
+      tile: find.bySemanticsLabel('Add Americano'),
+    );
     expect(find.text('Charge ₱120.00'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Remove Americano'));
     await tester.pump();
@@ -160,8 +177,7 @@ void main() {
     WidgetTester tester,
   ) async {
     await openApp(tester);
-    await tester.tap(find.text('Café Latte'));
-    await tester.pump();
+    await addItem(tester, 'Café Latte');
 
     await tester.tap(find.text('Add Senior / PWD discount'));
     await tester.pumpAndSettle();
@@ -182,8 +198,7 @@ void main() {
     await openApp(tester);
 
     // Put something in the cart first.
-    await tester.tap(find.text('Café Latte'));
-    await tester.pump();
+    await addItem(tester, 'Café Latte');
     expect(find.text('Charge ₱140.00'), findsOneWidget);
 
     // Each section opens its placeholder page.
@@ -219,9 +234,9 @@ void main() {
   /// Adds 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00, then
   /// presses Charge to open the payment dialog.
   Future<void> addOrderAndCharge(WidgetTester tester) async {
-    await tester.tap(find.text('Café Latte'));
-    await tester.tap(find.text('Café Latte').first);
-    await tester.tap(find.text('Ensaymada'));
+    await addItem(tester, 'Café Latte');
+    await addItem(tester, 'Café Latte');
+    await addItem(tester, 'Ensaymada');
     await tester.pump();
     await tester.tap(find.text('Charge ₱345.00'));
     await tester.pumpAndSettle();
@@ -356,7 +371,7 @@ void main() {
       ),
     );
     final lines = receiptText.data!.split('\n');
-    expect(lines, contains('Café Latte'));
+    expect(lines, contains('Café Latte (Regular)'));
     expect(lines, contains('  2 x 140.00              280.00'));
     expect(lines, contains('TOTAL                     345.00'));
     expect(lines, contains('Cash received             500.00'));
@@ -476,6 +491,97 @@ void main() {
     expect(sale.payment!.method, PaymentMethod.gcash);
     expect(sale.payment!.gcashReference, '1029384756');
     expect(sale.payment!.changeAmount, 0);
+  });
+
+  testWidgets('Sizes and add-ons: pick, merge, edit, pay, receipt', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+
+    // Café Latte has sizes and add-ons, so the picker opens, with Regular
+    // already chosen.
+    await tester.tap(find.text('Café Latte'));
+    await tester.pumpAndSettle();
+    expect(find.text('Add to order · ₱140.00'), findsOneWidget);
+
+    // Cancel adds nothing.
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Charge ₱0.00'), findsOneWidget);
+
+    // Large (₱160) + Oat milk (₱35) = ₱195.00.
+    await tester.tap(find.text('Café Latte'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Large ₱160'));
+    await tester.tap(find.text('Oat milk +₱35'));
+    await tester.pump();
+    expect(find.text('Add to order · ₱195.00'), findsOneWidget);
+    await tester.tap(addToOrderButton());
+    await tester.pumpAndSettle();
+    expect(find.text('Large · Oat milk +₱35'), findsOneWidget);
+    expect(find.text('₱195.00 each'), findsOneWidget);
+    expect(find.text('Charge ₱195.00'), findsOneWidget);
+
+    // A plain Regular is a separate line.
+    await addItem(tester, 'Café Latte');
+    expect(find.text('Charge ₱335.00'), findsOneWidget);
+    expect(find.text('×2'), findsOneWidget); // tile badge counts both
+
+    // Editing the Regular line to Large + Oat milk merges the two lines.
+    final editButtons = find.bySemanticsLabel('Edit Café Latte');
+    expect(editButtons, findsNWidgets(2));
+    await tester.tap(editButtons.last);
+    await tester.pumpAndSettle();
+    expect(find.text('Update · ₱140.00'), findsOneWidget);
+    await tester.tap(find.text('Large ₱160'));
+    await tester.tap(find.text('Oat milk +₱35'));
+    await tester.pump();
+    await tester.tap(find.text('Update · ₱195.00'));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Edit Café Latte'), findsOneWidget);
+    expect(find.text('Charge ₱390.00'), findsOneWidget); // 2 × ₱195
+
+    // Ensaymada has one size and a free add-on (Warmed): no size choice,
+    // and the add-on shows without a price.
+    await addItem(tester, 'Ensaymada');
+    expect(find.text('Charge ₱455.00'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Edit Ensaymada'));
+    await tester.pumpAndSettle();
+    expect(find.text('Size'), findsNothing);
+    await tester.tap(find.text('Warmed'));
+    await tester.pump();
+    await tester.tap(find.text('Update · ₱65.00'));
+    await tester.pumpAndSettle();
+    expect(find.text('Warmed'), findsOneWidget); // its cart line
+    expect(find.text('Charge ₱455.00'), findsOneWidget);
+
+    // Pay; the sale keeps the size and add-ons, and so does the receipt.
+    await tester.tap(find.text('Charge ₱455.00'));
+    await tester.pumpAndSettle();
+    expect(inDialog('Large · Oat milk +₱35'), findsOneWidget);
+    await tester.tap(find.text('Exact'));
+    await tester.pump();
+    await tester.tap(confirmButton());
+    await pumpUntilFound(tester, find.text('Order #1 complete'));
+
+    final sale = (await tester.runAsync(() => db.getSale(1)))!;
+    final latte = sale.items.first;
+    expect(latte.sizeName, 'Large');
+    expect(latte.addOns.single.name, 'Oat milk');
+    expect(latte.addOns.single.price, 3500);
+    expect(latte.unitPrice, 19500);
+    expect(latte.quantity, 2);
+
+    final receiptText = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(ReceiptPaper),
+        matching: find.byType(Text),
+      ),
+    );
+    final lines = receiptText.data!.split('\n');
+    expect(lines, contains('Café Latte (Large)'));
+    expect(lines, contains('  + Oat milk'));
+    expect(lines, contains('  2 x 195.00              390.00'));
   });
 
   testWidgets('Cancel closes the dialog without saving', (

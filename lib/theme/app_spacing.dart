@@ -69,6 +69,9 @@ class AppSizes {
   /// "Cash received" and "Change" boxes in the payment dialog.
   static const double cashDisplayHeight = 80;
 
+  /// The size/add-on picker on the order screen.
+  static const double optionsDialogWidth = 560;
+
   /// Order complete screen ("Order complete + receipt.png"): the summary
   /// column (card and buttons) and the receipt panel on the right.
   static const double completeContentWidth = 440;

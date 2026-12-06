@@ -351,6 +351,12 @@ class _PaymentDialogState extends State<PaymentDialog> {
                       labelStyle: AppTextStyles.body,
                       amountStyle: AppTextStyles.body,
                     ),
+                    // Size and add-ons, e.g. "Large · Oat milk +₱35".
+                    if (cartItem.optionsSummary.isNotEmpty)
+                      Text(
+                        cartItem.optionsSummary,
+                        style: AppTextStyles.caption,
+                      ),
                     const SizedBox(height: AppSpacing.s8),
                   ],
                   const Padding(
@@ -559,11 +565,8 @@ class _PaymentDialogState extends State<PaymentDialog> {
           for (final amount in _quickCashAmounts) ...[
             const SizedBox(width: AppSpacing.s8),
             Expanded(
-              // ₱1,000.00 → "₱1,000": bills have no centavos.
-              child: _buildQuickCashButton(
-                formatPeso(amount).replaceFirst('.00', ''),
-                amount,
-              ),
+              // "₱1,000": bills have no centavos.
+              child: _buildQuickCashButton(formatPesoCompact(amount), amount),
             ),
           ],
         ],

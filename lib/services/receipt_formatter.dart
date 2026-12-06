@@ -18,16 +18,17 @@ const int receipt58mmWidth = 32;
 /// Order No.                     12
 /// Date       Dec 06, 2026 02:35 PM
 /// --------------------------------
-/// Café Latte
-///   2 x 140.00              280.00
+/// Café Latte (Large)
+///   + Oat milk
+///   2 x 195.00              390.00
 /// --------------------------------
-/// Subtotal                  280.00
+/// Subtotal                  390.00
 /// ================================
-/// TOTAL                     280.00
+/// TOTAL                     390.00
 /// ================================
 /// Payment                     Cash
 /// Cash received             500.00
-/// Change                    220.00
+/// Change                    110.00
 /// --------------------------------
 ///  THIS IS AN ORDER SLIP, NOT AN
 ///         OFFICIAL RECEIPT
@@ -85,10 +86,18 @@ class ReceiptFormatter {
     lines.add(_divider('-'));
 
     // ----- Items -----
-    // The name gets its own line(s) so long names can use the full width,
-    // then "qty x price" with the line total on the right.
+    // The name (and size) gets its own line(s) so long names can use the
+    // full width, then one line per add-on, then "qty x price" with the
+    // line total on the right. The price of one already includes the
+    // add-ons, so the add-on lines show no amount.
     for (final item in receipt.items) {
-      lines.addAll(wrapText(item.name, width));
+      final size = item.sizeName;
+      lines.addAll(
+        wrapText(size == null ? item.name : '${item.name} ($size)', width),
+      );
+      for (final addOn in item.addOns) {
+        lines.addAll(_indented('+ ${addOn.name}'));
+      }
       lines.addAll(
         _leftRight(
           '  ${item.quantity} x ${formatAmount(item.unitPrice)}',
@@ -171,7 +180,8 @@ class ReceiptFormatter {
     ];
   }
 
-  /// [text] wrapped and indented by 2 spaces (used under the discount line).
+  /// [text] wrapped and indented by 2 spaces (add-ons under an item, and
+  /// the name and ID under the discount line).
   List<String> _indented(String text) {
     const indent = '  ';
     return [

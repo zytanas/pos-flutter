@@ -165,6 +165,10 @@ class SaleItem {
       // Dart note: `cond ? a : b` works like in JS. An empty size name
       // (one-size items) is saved as null, meaning "no size".
       sizeName: sizeName.isEmpty ? null : sizeName,
+      addOns: [
+        for (final addOn in cartItem.addOns)
+          SaleAddOn(name: addOn.name, price: addOn.price),
+      ],
       unitPrice: cartItem.unitPrice,
       quantity: cartItem.quantity,
     );

@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/models/add_on.dart';
 import 'package:pos_flutter/models/cart_item.dart';
 import 'package:pos_flutter/models/menu.dart';
 import 'package:pos_flutter/models/menu_item.dart';
+import 'package:pos_flutter/screens/item_options_dialog.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
@@ -136,22 +138,74 @@ class _OrderScreenState extends State<OrderScreen> {
 
   // ---------- Cart actions ----------
 
-  /// Adds one of [item] in its default (first) size. The same item in the
-  /// same size adds to the existing line; another size gets its own line.
-  void _addToCart(MenuItem item) {
-    final size = item.defaultSize;
+  /// A tile was tapped. Items with sizes or add-ons open the picker first;
+  /// the rest (a pastry) go straight into the cart. Sold-out tiles can't be
+  /// tapped at all (see MenuTile), but we check again to be safe.
+  Future<void> _onItemTapped(MenuItem item) async {
+    if (!item.isAvailable) return;
+    if (!item.hasOptions) {
+      _addToCart(item, item.defaultSize, const []);
+      return;
+    }
+
+    final choice = await showItemOptionsDialog(
+      context: context,
+      item: item,
+      addOns: _menu.addOnsFor(item),
+    );
+    if (choice == null || !mounted) return;
+    _addToCart(item, choice.size, choice.addOns);
+  }
+
+  /// Adds one of [item] with this size and add-ons. The exact same choice
+  /// adds to the existing line; anything different gets its own line.
+  void _addToCart(MenuItem item, MenuSize size, List<AddOn> addOns) {
     setState(() {
       if (_cartItems.isEmpty) {
         _orderStartedAt = DateTime.now();
       }
       final index = _cartItems.indexWhere(
-        (cartItem) =>
-            cartItem.menuItem.id == item.id && cartItem.size.name == size.name,
+        (cartItem) => cartItem.hasSameChoice(item, size, addOns),
       );
       if (index == -1) {
-        _cartItems.add(CartItem(menuItem: item, size: size));
+        _cartItems.add(CartItem(menuItem: item, size: size, addOns: addOns));
       } else {
         _cartItems[index].quantity++;
+      }
+    });
+  }
+
+  /// The pencil on a cart line: pick a different size or add-ons for it.
+  /// The quantity stays. If the new choice matches another line, the two
+  /// lines become one (2 + 1 = 3).
+  Future<void> _editCartItem(CartItem cartItem) async {
+    final item = cartItem.menuItem;
+    final choice = await showItemOptionsDialog(
+      context: context,
+      item: item,
+      addOns: _menu.addOnsFor(item),
+      initial: (size: cartItem.size, addOns: cartItem.addOns),
+    );
+    if (choice == null || !mounted) return;
+
+    setState(() {
+      final index = _cartItems.indexOf(cartItem);
+      if (index == -1) return; // removed while the picker was open
+      final match = _cartItems.indexWhere(
+        (other) =>
+            other != cartItem &&
+            other.hasSameChoice(item, choice.size, choice.addOns),
+      );
+      if (match == -1) {
+        _cartItems[index] = CartItem(
+          menuItem: item,
+          size: choice.size,
+          addOns: choice.addOns,
+          quantity: cartItem.quantity,
+        );
+      } else {
+        _cartItems[match].quantity += cartItem.quantity;
+        _cartItems.removeAt(index);
       }
     });
   }
@@ -286,6 +340,7 @@ class _OrderScreenState extends State<OrderScreen> {
               onIncrease: _increaseQuantity,
               onDecrease: _decreaseQuantity,
               onRemove: _removeFromCart,
+              onEdit: _editCartItem,
               onClear: _confirmClearCart,
               onCharge: _charge,
               onChargeWithDiscount: () => _charge(withDiscount: true),
@@ -367,7 +422,7 @@ class _OrderScreenState extends State<OrderScreen> {
           item: item,
           categoryName: _menu.categoryName(item.categoryId),
           quantityInCart: _quantityInCart(item),
-          onTap: () => _addToCart(item),
+          onTap: () => _onItemTapped(item),
         );
       },
     );

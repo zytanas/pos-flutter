@@ -11,15 +11,18 @@ import 'package:pos_flutter/widgets/section_card.dart';
 /// One item in the cart, as a bordered white card:
 ///
 /// ```
-///   Spanish Latte                         ₱360.00
-///   ₱180.00 each     [✎]  [−]  2  [+]  [🗑]
+///   Spanish Latte                         ₱390.00
+///   Large · Oat milk +₱35 · Extra shot +₱40
+///   ₱195.00 each     [✎]  [−]  2  [+]  [🗑]
 /// ```
 ///
-/// The design also shows an options line ("Large · 50% sugar") above the
-/// price; items get sizes and add-ons in phase 6, and so does Edit (it's
-/// shown disabled until then).
+/// The options line (size and add-ons) is left out for a one-size item
+/// without add-ons, and so is the pencil's action: there's nothing to edit.
 class CartItemCard extends StatelessWidget {
   final CartItem cartItem;
+
+  /// Opens the size/add-on picker for this line. Null disables the pencil.
+  final VoidCallback? onEdit;
   final VoidCallback onIncrease;
   final VoidCallback onDecrease;
   final VoidCallback onRemove;
@@ -27,6 +30,7 @@ class CartItemCard extends StatelessWidget {
   const CartItemCard({
     super.key,
     required this.cartItem,
+    required this.onEdit,
     required this.onIncrease,
     required this.onDecrease,
     required this.onRemove,
@@ -52,6 +56,16 @@ class CartItemCard extends StatelessWidget {
               ),
             ],
           ),
+          // Size and add-ons get the card's full width (under the name), so
+          // several add-ons read as one line instead of being squeezed next
+          // to the buttons.
+          if (cartItem.optionsSummary.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.s4),
+            Text(
+              cartItem.optionsSummary,
+              style: AppTextStyles.caption.copyWith(color: AppColors.text2),
+            ),
+          ],
           const SizedBox(height: AppSpacing.s8),
           Row(
             children: [
@@ -66,7 +80,7 @@ class CartItemCard extends StatelessWidget {
                 icon: Icons.edit_outlined,
                 semanticLabel: 'Edit ${item.name}',
                 variant: AppIconButtonVariant.outlined,
-                onPressed: null, // phase 6: sizes and add-ons
+                onPressed: onEdit,
               ),
               const SizedBox(width: AppSpacing.s8),
               AppIconButton(

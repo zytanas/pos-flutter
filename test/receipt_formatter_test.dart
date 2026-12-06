@@ -200,6 +200,68 @@ void main() {
     });
   });
 
+  group('Sizes and add-ons', () {
+    test('size after the name, one line per add-on, no add-on amounts', () {
+      final lines = format(
+        saleOf(
+          [
+            const SaleItem(
+              menuItemId: 'cof-latte',
+              name: 'Café Latte',
+              sizeName: 'Large',
+              addOns: [
+                SaleAddOn(name: 'Oat milk', price: 3500),
+                SaleAddOn(name: 'Extra shot', price: 4000),
+              ],
+              unitPrice: 23500,
+              quantity: 2,
+            ),
+            item('Ensaymada', 6500, 1),
+          ],
+          payment: const Payment.cash(cashReceived: 60000, changeAmount: 6500),
+        ),
+      );
+
+      // The price of one (₱235) already includes the add-ons.
+      final start = lines.indexOf('Café Latte (Large)');
+      expect(lines.sublist(start, start + 6), [
+        'Café Latte (Large)',
+        '  + Oat milk',
+        '  + Extra shot',
+        '  2 x 235.00              470.00',
+        'Ensaymada',
+        '  1 x 65.00                65.00',
+      ]);
+      expectFitsPaper(lines);
+    });
+
+    test('a long name with its size wraps; a long add-on stays indented', () {
+      final lines = format(
+        saleOf([
+          const SaleItem(
+            menuItemId: 'x',
+            name: 'Caramel Macchiato Frappuccino',
+            sizeName: 'Large',
+            addOns: [
+              SaleAddOn(
+                name: 'Extra caramel drizzle and whipped cream',
+                price: 3000,
+              ),
+            ],
+            unitPrice: 21500,
+            quantity: 1,
+          ),
+        ], payment: const Payment.gcash()),
+      );
+
+      expect(lines, contains('Caramel Macchiato Frappuccino'));
+      expect(lines, contains('(Large)'));
+      expect(lines, contains('  + Extra caramel drizzle and'));
+      expect(lines, contains('  whipped cream'));
+      expectFitsPaper(lines);
+    });
+  });
+
   group('Long item names', () {
     test('wrap between words, then show qty × price and total', () {
       final lines = format(

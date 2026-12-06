@@ -42,6 +42,10 @@ class MenuItem {
   /// shown on the menu tile.
   MenuSize get defaultSize => sizes.first;
 
+  /// Whether the cashier has something to choose (a size or add-ons) when
+  /// adding this item. If not, tapping it adds it straight away.
+  bool get hasOptions => sizes.length > 1 || addOnIds.isNotEmpty;
+
   /// "Regular · Large" for the menu tile, or null if the item has only one
   /// unnamed size.
   ///

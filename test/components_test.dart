@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_theme.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
@@ -9,7 +10,9 @@ import 'package:pos_flutter/widgets/app_switch.dart';
 import 'package:pos_flutter/widgets/app_text_field.dart';
 import 'package:pos_flutter/widgets/category_tab.dart';
 import 'package:pos_flutter/widgets/count_badge.dart';
+import 'package:pos_flutter/widgets/menu_tile.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
+import 'package:pos_flutter/widgets/option_chip.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
 import 'package:pos_flutter/widgets/segmented_control.dart';
 import 'package:pos_flutter/widgets/status_chip.dart';
@@ -234,5 +237,85 @@ void main() {
 
     // Keys are 54px tall; 4 rows + 3 gaps of 8.
     expect(tester.getSize(find.byType(NumberKeypad)).height, 4 * 54 + 3 * 8);
+  });
+
+  testWidgets('OptionChip shows a check when selected and reports taps', (
+    tester,
+  ) async {
+    var taps = 0;
+    await pumpComponent(
+      tester,
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OptionChip(label: 'Oat milk +₱35', isSelected: true, onTap: () {}),
+          OptionChip(
+            label: 'Vanilla syrup +₱25',
+            isSelected: false,
+            onTap: () => taps++,
+          ),
+        ],
+      ),
+    );
+
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(
+      tester.getSemantics(find.text('Oat milk +₱35')),
+      isSemantics(isSelected: true, isButton: true),
+    );
+    await tester.tap(find.text('Vanilla syrup +₱25'));
+    expect(taps, 1);
+    // At least 44px tall, for fingers.
+    expect(
+      tester.getSize(find.byType(OptionChip).first).height,
+      greaterThanOrEqualTo(44),
+    );
+  });
+
+  group('MenuTile', () {
+    const item = MenuItem(
+      id: 'milk',
+      name: 'Strawberry Milk',
+      categoryId: 'non-coffee',
+      sizes: [
+        MenuSize(name: 'Regular', price: 14500),
+        MenuSize(name: 'Large', price: 16500),
+      ],
+    );
+
+    Widget tile(MenuItem item, VoidCallback onTap) => SizedBox(
+      width: 260,
+      height: 150,
+      child: MenuTile(item: item, categoryName: 'Non-Coffee', onTap: onTap),
+    );
+
+    testWidgets('shows sizes and the first price, and adds on tap', (
+      tester,
+    ) async {
+      var taps = 0;
+      await pumpComponent(tester, tile(item, () => taps++));
+      expect(find.text('Regular · Large'), findsOneWidget);
+      expect(find.text('₱145.00'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Add Strawberry Milk'));
+      expect(taps, 1);
+    });
+
+    testWidgets('sold out: chip instead of +, and taps do nothing', (
+      tester,
+    ) async {
+      var taps = 0;
+      const soldOut = MenuItem(
+        id: 'milk',
+        name: 'Strawberry Milk',
+        categoryId: 'non-coffee',
+        sizes: [MenuSize(name: 'Regular', price: 14500)],
+        isAvailable: false,
+      );
+      await pumpComponent(tester, tile(soldOut, () => taps++));
+      expect(find.text('Sold out'), findsOneWidget);
+      expect(find.bySemanticsLabel('Add Strawberry Milk'), findsNothing);
+      await tester.tap(find.text('Strawberry Milk'));
+      expect(taps, 0);
+    });
   });
 }
