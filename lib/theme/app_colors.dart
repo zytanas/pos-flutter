@@ -86,13 +86,10 @@ class AppColors {
   static const Color receiptPaper = surface;
   static const Color receiptInk = ink;
 
-  // ===================================================================
-  // LEGACY names, kept only so the payment and order-complete screens still
-  // compile until they are restyled (steps 4–5). They point to the new
-  // colors. Don't use them in new code.
-  // ===================================================================
-  static const Color charge = accent;
-  static const Color onCharge = ink;
+  /// The panel the receipt preview sits on (Order complete screen). Not in
+  /// the token list: picked from "Order complete + receipt.png". A shade
+  /// darker than [background], so the white paper stands out.
+  static const Color receiptBackdrop = Color(0xFFEAEAE7);
 }
 
 /// How see-through disabled controls are (0 = invisible, 1 = solid).

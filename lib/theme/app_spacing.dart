@@ -14,20 +14,6 @@ class AppSpacing {
   static const double s16 = 16;
   static const double s24 = 24;
   static const double s32 = 32;
-
-  // ===================================================================
-  // LEGACY names, used by screens built before phase 5. Deleted once
-  // steps 3–5 rebuild those screens. Don't use them in new code.
-  // ===================================================================
-  static const double sm = s8;
-  static const double md = s16;
-  static const double lg = s24;
-  static const double xl = s32;
-  static const double minTapTarget = 56;
-  static const double chargeButtonHeight = AppSizes.buttonLarge;
-  static const double receiptPaperPadding = 20;
-  static const double newOrderButtonWidth = 360;
-  static const double viewReceiptButtonWidth = 300;
 }
 
 /// Fixed sizes of components (heights, widths, icon sizes).
@@ -82,6 +68,15 @@ class AppSizes {
 
   /// "Cash received" and "Change" boxes in the payment dialog.
   static const double cashDisplayHeight = 80;
+
+  /// Order complete screen ("Order complete + receipt.png"): the summary
+  /// column (card and buttons) and the receipt panel on the right.
+  static const double completeContentWidth = 440;
+  static const double receiptPanelWidth = 440;
+
+  /// The green circle with the check mark, and the check inside it.
+  static const double successBadge = 88;
+  static const double successIcon = 40;
 
   /// Icons inside buttons and inputs.
   static const double icon = 20;

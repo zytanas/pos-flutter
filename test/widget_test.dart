@@ -5,6 +5,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:pos_flutter/main.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/payment.dart';
+import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
@@ -232,6 +233,13 @@ void main() {
     matching: find.text(text),
   );
 
+  /// Text on the Order complete screen only (the payment dialog may still
+  /// be fading out above it, and the menu prices are behind it).
+  Finder inComplete(String text) => find.descendant(
+    of: find.byType(OrderCompleteScreen),
+    matching: find.text(text),
+  );
+
   /// The dialog's "Confirm payment" button.
   Finder confirmButton() => find.widgetWithText(AppButton, 'Confirm payment');
 
@@ -320,7 +328,7 @@ void main() {
     expect(inDialog('₱9,999,999.00'), findsOneWidget);
   });
 
-  testWidgets('Order complete: View Receipt shows the receipt preview', (
+  testWidgets('Order complete: shows the receipt preview beside the summary', (
     WidgetTester tester,
   ) async {
     await openApp(tester);
@@ -331,9 +339,12 @@ void main() {
     await tester.tap(confirmButton());
     await pumpUntilFound(tester, find.text('Order #1 complete'));
 
-    await tester.tap(find.text('View Receipt'));
-    await tester.pumpAndSettle();
-    expect(find.text('Receipt — Order #1'), findsOneWidget);
+    // The receipt is on screen right away, no extra tap needed.
+    expect(find.text('Receipt preview · 58mm'), findsOneWidget);
+
+    // Print receipt is shown but disabled until printing (phase 7).
+    final printButton = find.widgetWithText(AppButton, 'Print receipt');
+    expect(tester.widget<AppButton>(printButton).onPressed, isNull);
 
     // The preview shows exactly the formatter's text.
     final receiptText = tester.widget<Text>(
@@ -349,12 +360,6 @@ void main() {
     expect(lines, contains('Cash received             500.00'));
     expect(lines, contains('Change                    155.00'));
     expect(lines, contains(' THIS IS AN ORDER SLIP, NOT AN'));
-
-    // Close goes back to the order complete screen.
-    await tester.tap(find.text('Close'));
-    await tester.pumpAndSettle();
-    expect(find.byType(ReceiptPaper), findsNothing);
-    expect(find.text('Order #1 complete'), findsOneWidget);
   });
 
   testWidgets('Cash payment: change, save, order complete, new order', (
@@ -387,7 +392,13 @@ void main() {
 
     await tester.tap(confirmButton());
     await pumpUntilFound(tester, find.text('Order #1 complete'));
-    expect(find.text('Change ₱155.00'), findsOneWidget);
+    expect(inComplete('Change due'), findsOneWidget);
+    expect(inComplete('₱155.00'), findsOneWidget);
+    expect(inComplete('Total paid'), findsOneWidget);
+    expect(inComplete('₱345.00'), findsOneWidget);
+    expect(inComplete('Cash received'), findsOneWidget);
+    expect(inComplete('₱500.00'), findsOneWidget);
+    expect(find.textContaining('Paid with cash · '), findsOneWidget);
 
     // Saved with the payment details (real work, so use runAsync).
     final sale = (await tester.runAsync(() => db.getSale(1)))!;
@@ -401,8 +412,8 @@ void main() {
     expect(sale.payment!.changeAmount, 15500);
     expect(sale.discount, isNull);
 
-    // New Order → back to an empty cart.
-    await tester.tap(find.text('New Order'));
+    // New order → back to an empty cart.
+    await tester.tap(find.widgetWithText(AppButton, 'New order'));
     await tester.pumpAndSettle();
     expect(find.text('Charge ₱0.00'), findsOneWidget);
   });
@@ -428,14 +439,8 @@ void main() {
     );
     expect(isConfirmEnabled(tester), isFalse);
 
-    await tester.enterText(
-      field('Customer name'),
-      '  Lola Remedios ',
-    );
-    await tester.enterText(
-      field('Senior Citizen ID number'),
-      'SC-12345',
-    );
+    await tester.enterText(field('Customer name'), '  Lola Remedios ');
+    await tester.enterText(field('Senior Citizen ID number'), 'SC-12345');
     await tester.enterText(
       field('GCash reference no. (optional)'),
       '1029384756',
@@ -445,7 +450,17 @@ void main() {
 
     await tester.tap(confirmButton());
     await pumpUntilFound(tester, find.text('Order #1 complete'));
-    expect(find.text('Total ₱276.00 · Paid by GCash'), findsOneWidget);
+    // GCash has no change, so the big number is what was paid.
+    expect(inComplete('Change due'), findsNothing);
+    expect(inComplete('Total paid'), findsOneWidget);
+    expect(inComplete('₱276.00'), findsOneWidget);
+    expect(inComplete('1029384756'), findsOneWidget); // reference no.
+    expect(
+      find.textContaining(
+        RegExp(r'^Paid with GCash · .+ · Senior discount applied$'),
+      ),
+      findsOneWidget,
+    );
 
     final sale = (await tester.runAsync(() => db.getSale(1)))!;
     expect(sale.subtotal, 34500);

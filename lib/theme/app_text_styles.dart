@@ -136,21 +136,36 @@ class AppTextStyles {
     color: AppColors.receiptInk,
   );
 
-  // ===================================================================
-  // LEGACY styles, used only by the order-complete screen until step 5
-  // rebuilds it. Don't use them in new code.
-  // ===================================================================
-  static const TextStyle chargeButton = heading;
-  static const TextStyle dialogTitle = title;
-  static const TextStyle button = item;
-  static const TextStyle completeTitle = title;
-  static const TextStyle completeChange = TextStyle(
+  /// "Order #24 complete". Bigger than [title]: it's the one message on
+  /// the screen. Matched to "Order complete + receipt.png".
+  static const TextStyle completeTitle = TextStyle(
     fontFamily: fontFamily,
-    fontSize: 56,
+    fontSize: 32,
     fontWeight: FontWeight.w700,
-    color: AppColors.success,
+    height: 1.2,
+    color: AppColors.ink,
   );
-  static const TextStyle completeDetail = body;
+
+  /// The line under it ("Paid with cash · 10:43 AM") and the small labels
+  /// in the summary card ("Total paid"): item size, body weight, muted.
+  static const TextStyle completeDetail = TextStyle(
+    fontFamily: fontFamily,
+    fontSize: 16,
+    fontWeight: FontWeight.w500,
+    height: 1.3,
+    color: AppColors.muted,
+  );
+
+  /// The change to hand back, the biggest number in the app so the cashier
+  /// can read it from arm's length. Matched to the screenshot.
+  static const TextStyle changeDue = TextStyle(
+    fontFamily: fontFamily,
+    fontSize: 64,
+    fontWeight: FontWeight.w700,
+    height: 1.1,
+    color: AppColors.ink,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
 }
 
 /// Adds `.tabular` to every TextStyle: the same style with tabular figures.

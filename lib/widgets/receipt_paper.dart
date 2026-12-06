@@ -1,11 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/theme/app_colors.dart';
+import 'package:pos_flutter/theme/app_elevation.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 
-/// Shows receipt text the way it will look on thermal paper: a narrow,
-/// off-white strip with monospace print.
+/// Shows receipt text the way it will look on thermal paper: a narrow
+/// white strip with monospace print.
 ///
 /// [text] should come from `ReceiptFormatter`, so the preview matches the
 /// printed receipt character for character. The paper is exactly as wide
@@ -18,18 +19,11 @@ class ReceiptPaper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.receiptPaperPadding),
-      decoration: BoxDecoration(
+      padding: const EdgeInsets.all(AppSpacing.s24),
+      decoration: const BoxDecoration(
         color: AppColors.receiptPaper,
-        // A soft shadow lifts the "paper" off the dialog background.
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x33000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
-        border: Border.all(color: AppColors.border),
+        // A soft shadow lifts the "paper" off the panel behind it.
+        boxShadow: AppElevation.paper,
       ),
       child: Text(
         text,

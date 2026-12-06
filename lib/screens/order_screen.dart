@@ -257,7 +257,7 @@ class _OrderScreenState extends State<OrderScreen> {
 
     // Flutter note: Navigator works like a stack of screens (similar to
     // Vue Router's history). `push` puts a new screen on top; that screen's
-    // "New Order" button calls `pop` to come back here.
+    // "New order" button calls `pop` to come back here.
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => OrderCompleteScreen(sale: savedSale),
