@@ -87,21 +87,12 @@ class AppColors {
   static const Color receiptInk = ink;
 
   // ===================================================================
-  // LEGACY names, kept only so the screens built before phase 5 still
-  // compile while they are restyled one by one (steps 3–5). They point to
-  // the new colors. Don't use them in new code; they will be deleted once
-  // the order, payment and order-complete screens are rebuilt.
+  // LEGACY names, kept only so the payment and order-complete screens still
+  // compile until they are restyled (steps 4–5). They point to the new
+  // colors. Don't use them in new code.
   // ===================================================================
-  static const Color primary = ink;
-  static const Color onPrimary = onInk;
   static const Color charge = accent;
   static const Color onCharge = ink;
-  static const Color textPrimary = ink;
-  static const Color textSecondary = text2;
-  static const Color badge = accent;
-  static const Color onBadge = ink;
-  static const Color keypadKey = tile;
-  static const Color keypadActionKey = tile;
 }
 
 /// How see-through disabled controls are (0 = invisible, 1 = solid).

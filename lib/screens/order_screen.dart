@@ -8,12 +8,14 @@ import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
+import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/cart_panel.dart';
 import 'package:pos_flutter/widgets/category_tabs.dart';
 import 'package:pos_flutter/widgets/menu_tile.dart';
+import 'package:pos_flutter/widgets/search_field.dart';
 
-/// The main cashier screen: menu on the left (about 65%), cart on the
-/// right (about 35%).
+/// The main cashier screen (Order screen.png): the menu with search and
+/// category tabs on the left, the 400px cart panel on the right.
 ///
 /// Dart/Flutter note: a StatefulWidget comes in two parts:
 ///   1. `OrderScreen`: the widget itself (its config, which never changes)
@@ -36,6 +38,13 @@ class _OrderScreenState extends State<OrderScreen> {
 
   String _selectedCategory = _allCategory;
   final List<CartItem> _cartItems = [];
+
+  /// What's typed in the search field. Empty shows everything.
+  String _searchQuery = '';
+
+  /// When the first item of the current order was added (shown in the cart
+  /// header). Null while the cart is empty.
+  DateTime? _orderStartedAt;
 
   /// The menu, loaded from the database. Empty until loading finishes.
   List<MenuItem> _menuItems = [];
@@ -89,17 +98,30 @@ class _OrderScreenState extends State<OrderScreen> {
     ...{for (final item in _menuItems) item.category},
   ];
 
-  /// Menu items for the selected tab.
+  /// How many items each tab has, e.g. {'All': 12, 'Coffee': 6}. Counts
+  /// the whole menu, so they don't change while searching.
+  Map<String, int> get _categoryCounts {
+    final counts = <String, int>{_allCategory: _menuItems.length};
+    for (final item in _menuItems) {
+      counts[item.category] = (counts[item.category] ?? 0) + 1;
+    }
+    return counts;
+  }
+
+  /// Menu items for the selected tab whose name matches the search.
   ///
   /// Dart note: `.where()` is like JS `.filter()`, but it returns a lazy
   /// "Iterable", so we call `.toList()` to get a real List.
   List<MenuItem> get _visibleItems {
-    if (_selectedCategory == _allCategory) {
-      return _menuItems;
-    }
-    return _menuItems
-        .where((item) => item.category == _selectedCategory)
-        .toList();
+    final query = _searchQuery.trim().toLowerCase();
+    return _menuItems.where((item) {
+      final inCategory =
+          _selectedCategory == _allCategory ||
+          item.category == _selectedCategory;
+      final matchesSearch =
+          query.isEmpty || item.name.toLowerCase().contains(query);
+      return inCategory && matchesSearch;
+    }).toList();
   }
 
   /// Dart note: `.fold()` is like JS `.reduce()` with a starting value.
@@ -123,6 +145,9 @@ class _OrderScreenState extends State<OrderScreen> {
 
   void _addToCart(MenuItem item) {
     setState(() {
+      if (_cartItems.isEmpty) {
+        _orderStartedAt = DateTime.now();
+      }
       final index = _cartItems.indexWhere(
         (cartItem) => cartItem.menuItem.id == item.id,
       );
@@ -146,15 +171,30 @@ class _OrderScreenState extends State<OrderScreen> {
       if (cartItem.quantity > 1) {
         cartItem.quantity--;
       } else {
-        _cartItems.remove(cartItem);
+        _removeAndResetIfEmpty(cartItem);
       }
     });
   }
 
   void _removeFromCart(CartItem cartItem) {
     setState(() {
-      _cartItems.remove(cartItem);
+      _removeAndResetIfEmpty(cartItem);
     });
+  }
+
+  /// Removes one line; if that empties the cart, the next item added starts
+  /// a new order (with a new start time). Call inside setState.
+  void _removeAndResetIfEmpty(CartItem cartItem) {
+    _cartItems.remove(cartItem);
+    if (_cartItems.isEmpty) {
+      _orderStartedAt = null;
+    }
+  }
+
+  /// Empties the cart. Call inside setState.
+  void _resetOrder() {
+    _cartItems.clear();
+    _orderStartedAt = null;
   }
 
   /// Asks before clearing, because losing a whole order by accident during
@@ -168,19 +208,18 @@ class _OrderScreenState extends State<OrderScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Clear this order?'),
-        content: const Text(
-          'All items will be removed from the cart.',
-          style: TextStyle(fontSize: 18),
-        ),
+        content: const Text('All items will be removed from the cart.'),
+        actionsPadding: const EdgeInsets.all(AppSpacing.s24),
         actions: [
-          TextButton(
+          AppButton(
+            label: 'Cancel',
+            variant: AppButtonVariant.secondary,
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel', style: TextStyle(fontSize: 18)),
           ),
-          FilledButton(
+          AppButton(
+            label: 'Clear order',
+            variant: AppButtonVariant.danger,
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            child: const Text('Clear order', style: TextStyle(fontSize: 18)),
           ),
         ],
       ),
@@ -191,28 +230,30 @@ class _OrderScreenState extends State<OrderScreen> {
     // all three cases. `mounted` checks that this screen still exists after
     // the wait.
     if (confirmed == true && mounted) {
-      setState(() {
-        _cartItems.clear();
-      });
+      // Dart note: passing `_resetOrder` (no parentheses) hands over the
+      // function itself, the same as `setState(() => _resetOrder())`.
+      setState(_resetOrder);
     }
   }
 
   /// Opens the payment dialog. If the cashier confirms, the dialog saves the
   /// sale; we then clear the cart and show the order-complete screen.
   /// If they cancel, nothing is saved and the cart stays as it was.
-  Future<void> _charge() async {
+  ///
+  /// [withDiscount] opens the dialog with the Senior/PWD discount already
+  /// switched on.
+  Future<void> _charge({bool withDiscount = false}) async {
     if (_cartItems.isEmpty) return;
 
     final savedSale = await showPaymentDialog(
       context: context,
       cartItems: _cartItems,
       databaseService: widget.databaseService,
+      startWithDiscount: withDiscount,
     );
     if (savedSale == null || !mounted) return;
 
-    setState(() {
-      _cartItems.clear();
-    });
+    setState(_resetOrder);
 
     // Flutter note: Navigator works like a stack of screens (similar to
     // Vue Router's history). `push` puts a new screen on top; that screen's
@@ -229,24 +270,25 @@ class _OrderScreenState extends State<OrderScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // The menu area is white so the grey tiles stand out (Order screen.png).
+      backgroundColor: AppColors.surface,
       // SafeArea keeps content away from the status bar and camera cutout.
       body: SafeArea(
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(flex: AppSpacing.menuFlex, child: _buildMenuSide()),
-            Expanded(
-              flex: AppSpacing.cartFlex,
-              child: CartPanel(
-                cartItems: _cartItems,
-                subtotal: _subtotal,
-                total: _total,
-                onIncrease: _increaseQuantity,
-                onDecrease: _decreaseQuantity,
-                onRemove: _removeFromCart,
-                onClear: _confirmClearCart,
-                onCharge: _charge,
-              ),
+            Expanded(child: _buildMenuSide()),
+            CartPanel(
+              cartItems: _cartItems,
+              subtotal: _subtotal,
+              total: _total,
+              orderStartedAt: _orderStartedAt,
+              onIncrease: _increaseQuantity,
+              onDecrease: _decreaseQuantity,
+              onRemove: _removeFromCart,
+              onClear: _confirmClearCart,
+              onCharge: _charge,
+              onChargeWithDiscount: () => _charge(withDiscount: true),
             ),
           ],
         ),
@@ -255,50 +297,77 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Widget _buildMenuSide() {
-    if (_isLoadingMenu) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_menuLoadFailed) {
-      return _buildMenuError();
-    }
-
     return Padding(
-      padding: const EdgeInsets.all(AppSpacing.md),
+      padding: const EdgeInsets.all(AppSpacing.s24),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CategoryTabs(
-            categories: _categories,
-            selectedCategory: _selectedCategory,
-            onSelected: (category) {
-              setState(() {
-                _selectedCategory = category;
-              });
-            },
-          ),
-          const SizedBox(height: AppSpacing.md),
-          Expanded(
-            // GridView.builder only builds the tiles that are on screen,
-            // which keeps it fast even with a big menu.
-            child: GridView.builder(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: AppSpacing.menuTileMaxWidth,
-                childAspectRatio: 1.15,
-                crossAxisSpacing: AppSpacing.md,
-                mainAxisSpacing: AppSpacing.md,
+          Row(
+            children: [
+              const Expanded(child: Text('Menu', style: AppTextStyles.title)),
+              SizedBox(
+                width: AppSizes.searchFieldWidth,
+                child: SearchField(
+                  onChanged: (text) => setState(() => _searchQuery = text),
+                ),
               ),
-              itemCount: _visibleItems.length,
-              itemBuilder: (context, index) {
-                final item = _visibleItems[index];
-                return MenuTile(
-                  item: item,
-                  quantityInCart: _quantityInCart(item),
-                  onTap: () => _addToCart(item),
-                );
+            ],
+          ),
+          const SizedBox(height: AppSpacing.s16),
+          if (_isLoadingMenu)
+            const Expanded(child: Center(child: CircularProgressIndicator()))
+          else if (_menuLoadFailed)
+            Expanded(child: _buildMenuError())
+          else ...[
+            CategoryTabs(
+              categories: _categories,
+              counts: _categoryCounts,
+              selectedCategory: _selectedCategory,
+              onSelected: (category) {
+                setState(() {
+                  _selectedCategory = category;
+                });
               },
             ),
-          ),
+            const SizedBox(height: AppSpacing.s16),
+            Expanded(child: _buildMenuGrid()),
+          ],
         ],
       ),
+    );
+  }
+
+  Widget _buildMenuGrid() {
+    final items = _visibleItems;
+    if (items.isEmpty) {
+      return Center(
+        child: Text(
+          _searchQuery.trim().isEmpty
+              ? 'No items in this category.'
+              : 'No items match "${_searchQuery.trim()}".',
+          style: AppTextStyles.body.copyWith(color: AppColors.muted),
+        ),
+      );
+    }
+
+    // GridView.builder only builds the tiles that are on screen, which keeps
+    // it fast even with a big menu.
+    return GridView.builder(
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: AppSizes.menuGridColumns,
+        mainAxisExtent: AppSizes.menuTileHeight,
+        crossAxisSpacing: AppSpacing.s12,
+        mainAxisSpacing: AppSpacing.s12,
+      ),
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        return MenuTile(
+          item: item,
+          quantityInCart: _quantityInCart(item),
+          onTap: () => _addToCart(item),
+        );
+      },
     );
   }
 
@@ -308,14 +377,18 @@ class _OrderScreenState extends State<OrderScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.error_outline, size: 56, color: AppColors.danger),
-          const SizedBox(height: AppSpacing.md),
+          const Icon(
+            Icons.error_outline,
+            size: AppSizes.iconXLarge,
+            color: AppColors.danger,
+          ),
+          const SizedBox(height: AppSpacing.s16),
           const Text('Could not load the menu.', style: AppTextStyles.body),
-          const SizedBox(height: AppSpacing.md),
-          FilledButton.icon(
+          const SizedBox(height: AppSpacing.s16),
+          AppButton(
+            label: 'Try again',
+            icon: Icons.refresh,
             onPressed: _loadMenu,
-            icon: const Icon(Icons.refresh),
-            label: const Text('Try again', style: TextStyle(fontSize: 18)),
           ),
         ],
       ),

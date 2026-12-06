@@ -87,6 +87,17 @@ class AppTextStyles {
   /// What the cashier types into text fields: item size, body weight.
   static final TextStyle input = item.copyWith(fontWeight: FontWeight.w500);
 
+  /// The cart's Total amount: between title and display, matched to
+  /// Order screen.png so it's the strongest number in the cart.
+  static const TextStyle totalAmount = TextStyle(
+    fontFamily: fontFamily,
+    fontSize: 28,
+    fontWeight: FontWeight.w700,
+    height: 1.2,
+    color: AppColors.ink,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
   /// Navigation rail labels ("Order", "History"): caption size, semibold.
   static final TextStyle navLabel = caption.copyWith(
     fontWeight: FontWeight.w600,
@@ -118,15 +129,6 @@ class AppTextStyles {
   // LEGACY styles, used by screens built before phase 5. They are deleted
   // once steps 3–5 rebuild those screens. Don't use them in new code.
   // ===================================================================
-  static const TextStyle categoryTab = item;
-  static const TextStyle tileName = item;
-  static const TextStyle tilePrice = heading;
-  static const TextStyle panelTitle = title;
-  static const TextStyle cartItemName = item;
-  static const TextStyle cartItemDetail = caption;
-  static const TextStyle quantity = heading;
-  static const TextStyle subtotal = body;
-  static const TextStyle total = title;
   static const TextStyle chargeButton = heading;
   static const TextStyle dialogTitle = title;
   static const TextStyle sectionLabel = label;
@@ -164,8 +166,6 @@ class AppTextStyles {
     fontWeight: FontWeight.w500,
     color: AppColors.danger,
   );
-  static const TextStyle keypadDigit = keypadKey;
-  static const TextStyle keypadAction = item;
   static const TextStyle completeTitle = title;
   static const TextStyle completeChange = TextStyle(
     fontFamily: fontFamily,

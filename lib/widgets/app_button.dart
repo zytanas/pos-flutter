@@ -105,6 +105,9 @@ class AppButton extends StatelessWidget {
     // tap and shows the ripple. `clipBehavior` keeps the ripple inside the
     // rounded corners.
     return Semantics(
+      // container: its own node for screen readers (and tests), even inside
+      // something tappable like a menu tile.
+      container: true,
       button: true,
       enabled: isEnabled,
       child: Opacity(

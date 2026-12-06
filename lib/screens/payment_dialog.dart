@@ -25,16 +25,23 @@ const int _maxCashPesoDigits = 7;
 ///
 /// Tapping outside the dialog does nothing (`barrierDismissible: false`),
 /// so a stray tap during a rush can't throw away what the cashier typed.
+///
+/// [startWithDiscount] opens it with the Senior/PWD discount already
+/// switched on (the "Add Senior / PWD discount" row on the order screen).
 Future<Sale?> showPaymentDialog({
   required BuildContext context,
   required List<CartItem> cartItems,
   required DatabaseService databaseService,
+  bool startWithDiscount = false,
 }) {
   return showDialog<Sale>(
     context: context,
     barrierDismissible: false,
-    builder: (dialogContext) =>
-        PaymentDialog(cartItems: cartItems, databaseService: databaseService),
+    builder: (dialogContext) => PaymentDialog(
+      cartItems: cartItems,
+      databaseService: databaseService,
+      startWithDiscount: startWithDiscount,
+    ),
   );
 }
 
@@ -47,10 +54,14 @@ class PaymentDialog extends StatefulWidget {
   final List<CartItem> cartItems;
   final DatabaseService databaseService;
 
+  /// Whether the Senior/PWD discount switch starts on.
+  final bool startWithDiscount;
+
   const PaymentDialog({
     super.key,
     required this.cartItems,
     required this.databaseService,
+    this.startWithDiscount = false,
   });
 
   @override
@@ -60,7 +71,9 @@ class PaymentDialog extends StatefulWidget {
 class _PaymentDialogState extends State<PaymentDialog> {
   PaymentMethod _method = PaymentMethod.cash;
 
-  bool _discountOn = false;
+  // Dart note: `late` delays setting this until it's first read. By then
+  // the dialog is on screen and `widget` (its settings) is available.
+  late bool _discountOn = widget.startWithDiscount;
   DiscountType _discountType = DiscountType.seniorCitizen;
 
   /// Cash handed over, in centavos, entered with the on-screen keypad.

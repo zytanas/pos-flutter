@@ -8,8 +8,10 @@ import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/widgets/category_tab.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
 import 'package:pos_flutter/widgets/receipt_paper.dart';
+import 'package:pos_flutter/widgets/search_field.dart';
 
 void main() {
   // Tests run on the PC, not on Android, so they use the "ffi" version of
@@ -82,26 +84,91 @@ void main() {
     await tester.pump();
     expect(find.text('Charge ₱280.00'), findsOneWidget);
 
-    // + then − on the cart row.
-    await tester.tap(find.byTooltip('Increase quantity'));
+    // The tile shows an amber ×2 badge; the cart header shows the start
+    // time.
+    expect(find.text('×2'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Today · \d')), findsOneWidget);
+
+    // + then − on the cart card.
+    await tester.tap(find.bySemanticsLabel('Increase Café Latte'));
     await tester.pump();
     expect(find.text('Charge ₱420.00'), findsOneWidget);
-    await tester.tap(find.byTooltip('Decrease quantity'));
+    await tester.tap(find.bySemanticsLabel('Decrease Café Latte'));
     await tester.pump();
     expect(find.text('Charge ₱280.00'), findsOneWidget);
 
     // Pastries tab hides coffee items.
-    await tester.tap(find.text('Pastries'));
+    // (Tiles show their category too, so tap the tab itself.)
+    await tester.tap(find.widgetWithText(CategoryTab, 'Pastries'));
     await tester.pump();
     expect(find.text('Ensaymada'), findsOneWidget);
     expect(find.text('Americano'), findsNothing);
 
     // Clear (with confirmation) empties the cart.
-    await tester.tap(find.text('Clear'));
+    await tester.tap(find.bySemanticsLabel('Clear cart'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Clear order'));
     await tester.pumpAndSettle();
     expect(find.text('Charge ₱0.00'), findsOneWidget);
+  });
+
+  testWidgets('Order screen: search, tab counts, remove', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+
+    // Tabs show how many items each category has (the seeded menu).
+    final pastriesTab = find.ancestor(
+      of: find.text('Pastries'),
+      matching: find.byType(CategoryTab),
+    );
+    expect(
+      find.descendant(of: pastriesTab, matching: find.text('3')),
+      findsOneWidget,
+    );
+
+    // Search filters by name, ignoring upper/lower case.
+    await tester.enterText(find.byType(SearchField), 'LATTE');
+    await tester.pump();
+    expect(find.text('Café Latte'), findsOneWidget);
+    expect(find.text('Americano'), findsNothing);
+
+    await tester.enterText(find.byType(SearchField), 'zzz');
+    await tester.pump();
+    expect(find.text('No items match "zzz".'), findsOneWidget);
+
+    await tester.enterText(find.byType(SearchField), '');
+    await tester.pump();
+    expect(find.text('Americano'), findsOneWidget);
+
+    // The + on a tile adds it too; the red button removes the line.
+    await tester.tap(find.bySemanticsLabel('Add Americano'));
+    await tester.pump();
+    expect(find.text('Charge ₱120.00'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Remove Americano'));
+    await tester.pump();
+    expect(find.text('Charge ₱0.00'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget); // start time reset
+  });
+
+  testWidgets('Add Senior / PWD discount opens payment with it on', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await tester.tap(find.text('Café Latte'));
+    await tester.pump();
+
+    await tester.tap(find.text('Add Senior / PWD discount'));
+    await tester.pumpAndSettle();
+
+    // 20% of ₱140.00 = ₱28.00, already applied.
+    expect(
+      find.descendant(
+        of: find.byType(PaymentDialog),
+        matching: find.text('−₱28.00'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Navigation rail: placeholders, and the cart survives', (
@@ -205,7 +272,13 @@ void main() {
     // The cash display starts empty; there's no text field for cash, so
     // the Android keyboard never opens.
     expect(inDialog('₱0.00'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(PaymentDialog),
+        matching: find.byType(TextField),
+      ),
+      findsNothing,
+    );
 
     // Digits add to the end, like a calculator: 5, 00 → ₱500.
     await tapKeys(tester, ['5', '00']);

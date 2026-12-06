@@ -61,6 +61,9 @@ class AppIconButton extends StatelessWidget {
     // destructuring it, but each position keeps its own type).
 
     return Semantics(
+      // container: its own node for screen readers (and tests), even inside
+      // something tappable like a menu tile.
+      container: true,
       button: true,
       enabled: isEnabled,
       label: semanticLabel,

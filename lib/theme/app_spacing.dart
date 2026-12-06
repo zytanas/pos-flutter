@@ -27,12 +27,8 @@ class AppSpacing {
   static const double minTapTarget = 56;
   static const double chargeButtonHeight = AppSizes.buttonLarge;
   static const double radius = 12;
-  static const int menuFlex = 65;
-  static const int cartFlex = 35;
-  static const double menuTileMaxWidth = 200;
   static const double paymentDialogMaxWidth = 1180;
   static const double cashDisplayHeight = 100;
-  static const double keypadGap = s8;
   static const double cashKeypadHeight = 312;
   static const double quickCashColumnWidth = 150;
   static const double receiptPaperPadding = 20;
@@ -73,6 +69,16 @@ class AppSizes {
 
   /// Cart panel on the order screen.
   static const double cartPanelWidth = 400;
+
+  /// Menu grid: always 4 columns of text-only tiles, each this tall.
+  static const int menuGridColumns = 4;
+  static const double menuTileHeight = 150;
+
+  /// Search field next to the "Menu" title.
+  static const double searchFieldWidth = 300;
+
+  /// The quantity number between − and + on a cart item.
+  static const double cartQuantityWidth = 36;
 
   /// Icons inside buttons and inputs.
   static const double icon = 20;
