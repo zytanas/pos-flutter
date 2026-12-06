@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/models/cart_item.dart';
@@ -11,9 +10,13 @@ import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/checkout_math.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/widgets/number_keypad.dart';
 
-/// Quick buttons under "Cash received", in centavos (₱100, ₱200, ...).
+/// Quick bill buttons next to the keypad, in centavos (₱100, ₱200, ...).
 const List<int> _quickCashAmounts = [10000, 20000, 50000, 100000];
+
+/// Most digits the cash amount can have, in whole pesos: ₱9,999,999.
+const int _maxCashPesoDigits = 7;
 
 /// Opens the payment dialog for the current cart.
 ///
@@ -60,11 +63,23 @@ class _PaymentDialogState extends State<PaymentDialog> {
   bool _discountOn = false;
   DiscountType _discountType = DiscountType.seniorCitizen;
 
+  /// Cash handed over, in centavos, entered with the on-screen keypad.
+  /// `null` until the cashier enters something.
+  ///
+  /// The keypad types whole pesos (there's no "." key: customers pay with
+  /// bills and coins). Only the "Exact" button can set centavos, when the
+  /// total has them (e.g. ₱276.40 after a discount).
+  int? _cashReceived;
+
+  /// True right after a quick bill button set the amount. The next keypad
+  /// press then starts a new amount instead of adding digits to it:
+  /// tapping ₱500 then 5-5-0 gives ₱550, not ₱500,550.
+  bool _cashFromQuickButton = false;
+
   /// Flutter note: a TextEditingController holds a text field's current
   /// text, a bit like `v-model` in Vue but as an object you keep yourself.
   /// Read it with `controller.text`, set it with `controller.text = '...'`.
   /// Controllers must be cleaned up in `dispose()` (see below).
-  final _cashController = TextEditingController();
   final _gcashReferenceController = TextEditingController();
   final _discountNameController = TextEditingController();
   final _discountIdController = TextEditingController();
@@ -77,7 +92,6 @@ class _PaymentDialogState extends State<PaymentDialog> {
   /// timers, ...) gets released here.
   @override
   void dispose() {
-    _cashController.dispose();
     _gcashReferenceController.dispose();
     _discountNameController.dispose();
     _discountIdController.dispose();
@@ -94,10 +108,6 @@ class _PaymentDialogState extends State<PaymentDialog> {
   int get _discountAmount => _discountOn ? calculateDiscount(_subtotal) : 0;
 
   int get _totalDue => _subtotal - _discountAmount;
-
-  /// What was typed in "Cash received", in centavos, or null if it's empty
-  /// or not a number yet.
-  int? get _cashReceived => parsePesoInput(_cashController.text);
 
   /// Change to give, or null if no cash is entered or it isn't enough.
   int? get _change {
@@ -133,9 +143,53 @@ class _PaymentDialogState extends State<PaymentDialog> {
   /// changes, because the controller already holds the new text.
   void _refresh() => setState(() {});
 
+  /// A quick bill button ("Exact", "₱500", ...) was tapped.
   void _setCashReceived(int centavos) {
     setState(() {
-      _cashController.text = centavosToInput(centavos);
+      _cashReceived = centavos;
+      _cashFromQuickButton = true;
+    });
+  }
+
+  /// A digit key ("0"–"9" or "00") was tapped: add it to the end of the
+  /// amount, like a calculator. 5 → ₱5, then 0 → ₱50, then 00 → ₱5,000.
+  void _onKeypadDigits(String digits) {
+    final cash = _cashReceived;
+    // The whole pesos typed so far, as text ("" if nothing yet).
+    final typedSoFar = (cash == null || _cashFromQuickButton)
+        ? ''
+        : '${cash ~/ 100}';
+    // int.parse also drops leading zeros: "0" + "5" → 5.
+    final pesos = int.parse('$typedSoFar$digits');
+
+    // Ignore the key if the amount would get too long.
+    if (pesos.toString().length > _maxCashPesoDigits) return;
+
+    setState(() {
+      _cashReceived = pesos * 100;
+      _cashFromQuickButton = false;
+    });
+  }
+
+  /// ⌫ removes the last digit typed. Right after a quick bill button it
+  /// clears the amount instead, since the cashier didn't type those digits.
+  void _onKeypadBackspace() {
+    final cash = _cashReceived;
+    setState(() {
+      if (cash == null || _cashFromQuickButton) {
+        _cashReceived = null;
+      } else {
+        final pesos = cash ~/ 100 ~/ 10; // ₱550 → ₱55
+        _cashReceived = pesos == 0 ? null : pesos * 100;
+      }
+      _cashFromQuickButton = false;
+    });
+  }
+
+  void _onKeypadClear() {
+    setState(() {
+      _cashReceived = null;
+      _cashFromQuickButton = false;
     });
   }
 
@@ -230,17 +284,20 @@ class _PaymentDialogState extends State<PaymentDialog> {
                 child: Text('Payment', style: AppTextStyles.dialogTitle),
               ),
               const Divider(height: 1),
-              // Flexible + scroll view: if the on-screen keyboard leaves too
-              // little room, the middle part scrolls instead of overflowing.
+              // Flexible + scroll view: if the Android keyboard (for the
+              // discount name/ID fields) leaves too little room, the middle
+              // part scrolls instead of overflowing.
               Flexible(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(AppSpacing.lg),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: _buildLeftColumn()),
+                      // Left 4/11 for the totals, right 7/11 for payment
+                      // (it holds the keypad, so it needs more room).
+                      Expanded(flex: 4, child: _buildLeftColumn()),
                       const SizedBox(width: AppSpacing.xl),
-                      Expanded(child: _buildRightColumn()),
+                      Expanded(flex: 7, child: _buildRightColumn()),
                     ],
                   ),
                 ),
@@ -361,7 +418,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
           labelOf: (method) => method.label,
           onSelected: (method) => setState(() => _method = method),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const SizedBox(height: AppSpacing.md),
         if (_method == PaymentMethod.cash)
           ..._buildCashSection()
         else
@@ -370,40 +427,65 @@ class _PaymentDialogState extends State<PaymentDialog> {
     );
   }
 
+  /// Cash received and change side by side, then the keypad with the quick
+  /// bill buttons to its right:
+  ///
+  ///   [ Cash received  ₱500.00 ] [ Change  ₱155.00 ]
+  ///   [        keypad          ] [Exact]
+  ///   [                        ] [₱100] ... [₱1000]
+  ///
+  /// Everything is inside the dialog, so the Android keyboard never opens
+  /// for cash and nothing gets covered.
   List<Widget> _buildCashSection() {
+    final cash = _cashReceived;
+
     return [
-      TextField(
-        controller: _cashController,
-        onChanged: (_) => _refresh(),
-        style: AppTextStyles.cashInput,
-        // Number keyboard with a "." key.
-        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        // Only lets valid peso amounts be typed (digits, one dot, at most
-        // two decimals). Anything else is simply ignored.
-        inputFormatters: [
-          TextInputFormatter.withFunction(
-            (oldValue, newValue) =>
-                pesoInputPattern.hasMatch(newValue.text) ? newValue : oldValue,
+      Row(
+        children: [
+          Expanded(
+            child: _buildDisplayBox(
+              label: 'Cash received',
+              amount: cash == null
+                  ? const Text('₱0.00', style: AppTextStyles.cashPlaceholder)
+                  : Text(formatPeso(cash), style: AppTextStyles.cashInput),
+            ),
           ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(child: _buildChange()),
         ],
-        decoration: const InputDecoration(
-          labelText: 'Cash received',
-          prefixText: '₱ ',
-          border: OutlineInputBorder(),
+      ),
+      const SizedBox(height: AppSpacing.sm),
+      SizedBox(
+        height: AppSpacing.cashKeypadHeight,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: NumberKeypad(
+                onDigits: _onKeypadDigits,
+                onBackspace: _onKeypadBackspace,
+                onClear: _onKeypadClear,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.md),
+            SizedBox(
+              width: AppSpacing.quickCashColumnWidth,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _buildQuickCashButton('Exact', _totalDue)),
+                  for (final amount in _quickCashAmounts) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Expanded(
+                      child: _buildQuickCashButton('₱${amount ~/ 100}', amount),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
       ),
-      const SizedBox(height: AppSpacing.md),
-      Wrap(
-        spacing: AppSpacing.sm,
-        runSpacing: AppSpacing.sm,
-        children: [
-          _buildQuickCashButton('Exact', _totalDue),
-          for (final amount in _quickCashAmounts)
-            _buildQuickCashButton('₱${amount ~/ 100}', amount),
-        ],
-      ),
-      const SizedBox(height: AppSpacing.lg),
-      _buildChange(),
     ];
   }
 
@@ -414,7 +496,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
       onPressed: amount >= _totalDue ? () => _setCashReceived(amount) : null,
       style: OutlinedButton.styleFrom(
         textStyle: AppTextStyles.button,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
       ),
       child: Text(label),
     );
@@ -425,31 +507,56 @@ class _PaymentDialogState extends State<PaymentDialog> {
     final cash = _cashReceived;
     final change = _change;
 
-    final String label;
-    final Widget amount;
     if (cash == null) {
-      label = 'Change';
-      amount = const Text('—', style: AppTextStyles.changeAmount);
-    } else if (change == null) {
-      label = 'Short by';
-      amount = Text(
-        formatPeso(_totalDue - cash),
-        style: AppTextStyles.shortAmount,
+      return _buildDisplayBox(
+        label: 'Change',
+        amount: const Text('—', style: AppTextStyles.changeAmount),
       );
-    } else {
-      label = 'Change';
-      amount = Text(formatPeso(change), style: AppTextStyles.changeAmount);
     }
+    if (change == null) {
+      return _buildDisplayBox(
+        label: 'Short by',
+        amount: Text(
+          formatPeso(_totalDue - cash),
+          style: AppTextStyles.shortAmount,
+        ),
+      );
+    }
+    return _buildDisplayBox(
+      label: 'Change',
+      amount: Text(formatPeso(change), style: AppTextStyles.changeAmount),
+    );
+  }
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(label, style: AppTextStyles.changeLabel),
-        const SizedBox(width: AppSpacing.md),
-        // Flexible lets the amount use whatever width is left; _fitWidth
-        // shrinks it if it still doesn't fit (e.g. change from ₱10,000).
-        Flexible(child: _fitWidth(amount)),
-      ],
+  /// A bordered box with a small label on top and a big amount on the
+  /// right, like the display on a cash register.
+  Widget _buildDisplayBox({required String label, required Widget amount}) {
+    return Container(
+      height: AppSpacing.cashDisplayHeight,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppSpacing.radius),
+        border: Border.all(color: AppColors.border, width: 2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(label, style: AppTextStyles.sectionLabel),
+          // Expanded gives the amount all the height under the label, and
+          // _fitWidth shrinks it if it's too big for that space (very big
+          // amounts, or a larger font later) instead of overflowing.
+          Expanded(
+            child: Align(
+              alignment: Alignment.bottomRight,
+              child: _fitWidth(amount),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

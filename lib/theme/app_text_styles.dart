@@ -115,12 +115,6 @@ class AppTextStyles {
     color: AppColors.textPrimary,
   );
 
-  static const TextStyle changeLabel = TextStyle(
-    fontSize: 22,
-    fontWeight: FontWeight.w600,
-    color: AppColors.textPrimary,
-  );
-
   static const TextStyle changeAmount = TextStyle(
     fontSize: 40,
     fontWeight: FontWeight.w800,
@@ -146,6 +140,28 @@ class AppTextStyles {
     color: AppColors.danger,
   );
 
+  /// "₱0.00" in the cash display before anything is entered.
+  static const TextStyle cashPlaceholder = TextStyle(
+    fontSize: 32,
+    fontWeight: FontWeight.w700,
+    color: AppColors.border,
+  );
+
+  // ---------- Number keypad ----------
+
+  static const TextStyle keypadDigit = TextStyle(
+    fontSize: 30,
+    fontWeight: FontWeight.w700,
+    color: AppColors.textPrimary,
+  );
+
+  /// The "Clear" key's label (smaller than the digits, since it's a word).
+  static const TextStyle keypadAction = TextStyle(
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+    color: AppColors.textPrimary,
+  );
+
   // ---------- Order complete screen ----------
 
   static const TextStyle completeTitle = TextStyle(
@@ -163,5 +179,19 @@ class AppTextStyles {
   static const TextStyle completeDetail = TextStyle(
     fontSize: 22,
     color: AppColors.textSecondary,
+  );
+
+  // ---------- Receipt preview ----------
+
+  /// The receipt text. It must be a monospace font (every character the same
+  /// width), or the right-aligned amounts won't line up, just like on the
+  /// thermal printer. 'monospace' is Android's built-in monospace font; the
+  /// fallbacks cover Windows/macOS (tests) and the future web version.
+  static const TextStyle receipt = TextStyle(
+    fontFamily: 'monospace',
+    fontFamilyFallback: ['Roboto Mono', 'Consolas', 'Courier New', 'Courier'],
+    fontSize: 16,
+    height: 1.35,
+    color: AppColors.receiptInk,
   );
 }

@@ -4,6 +4,17 @@
 /// this one function.
 String formatPeso(int centavos) {
   final sign = centavos < 0 ? '-' : '';
+  return '$sign₱${formatAmount(centavos.abs())}';
+}
+
+/// Like [formatPeso] but without the ₱ sign: 123450 → "1,234.50",
+/// -2500 → "-25.00".
+///
+/// Used on receipts: most thermal printers can't print the ₱ character
+/// (it isn't in their built-in character sets), so receipts show plain
+/// amounts, as most Philippine receipts do.
+String formatAmount(int centavos) {
+  final sign = centavos < 0 ? '-' : '';
   final amount = centavos.abs();
 
   // Dart note: `~/` is integer division (divide and drop the remainder).
@@ -20,7 +31,7 @@ String formatPeso(int centavos) {
 
   // Dart note: `$name` and `${expression}` inside a string work like JS
   // template literals. `\$` would print a literal dollar sign.
-  return '$sign₱$pesosText.$centsText';
+  return '$sign$pesosText.$centsText';
 }
 
 /// What a peso amount text field accepts while typing: up to 7 digits

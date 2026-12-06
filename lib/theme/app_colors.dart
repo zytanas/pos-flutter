@@ -36,4 +36,13 @@ class AppColors {
   // Small "x2" badge on a menu tile that is already in the cart.
   static const Color badge = Color(0xFFE65100);
   static const Color onBadge = Color(0xFFFFFFFF);
+
+  // On-screen number keypad: white digit keys, tinted keys for ⌫ and Clear
+  // so they're easy to tell apart from the digits at a glance.
+  static const Color keypadKey = Color(0xFFFFFFFF);
+  static const Color keypadActionKey = Color(0xFFEFEBE9);
+
+  // Receipt preview: off-white "thermal paper" with near-black print.
+  static const Color receiptPaper = Color(0xFFFFFDF6);
+  static const Color receiptInk = Color(0xFF222222);
 }

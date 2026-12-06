@@ -1,14 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/config/store_settings.dart';
 import 'package:pos_flutter/models/payment.dart';
+import 'package:pos_flutter/models/receipt.dart';
 import 'package:pos_flutter/models/sale.dart';
+import 'package:pos_flutter/screens/receipt_preview_dialog.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/currency.dart';
 
 /// Shown after a sale is saved: the order number and, in big text, the
-/// change to hand back. "New Order" goes back to an empty order screen.
+/// change to hand back. "View Receipt" previews the receipt, and "New Order"
+/// goes back to an empty order screen.
 ///
 /// It's a StatelessWidget because it only displays the sale it's given.
 class OrderCompleteScreen extends StatelessWidget {
@@ -53,20 +57,42 @@ class OrderCompleteScreen extends StatelessWidget {
               const SizedBox(height: AppSpacing.sm),
               Text(detail, style: AppTextStyles.completeDetail),
               const SizedBox(height: AppSpacing.xl),
-              FilledButton.icon(
-                // Goes back to the order screen (its cart is already empty).
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.add_shopping_cart),
-                label: const Text('New Order'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.charge,
-                  foregroundColor: AppColors.onCharge,
-                  textStyle: AppTextStyles.chargeButton,
-                  minimumSize: const Size(
-                    AppSpacing.newOrderButtonWidth,
-                    AppSpacing.chargeButtonHeight,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => showReceiptPreview(
+                      context: context,
+                      receipt: Receipt.fromSale(sale, store: storeInfo),
+                    ),
+                    icon: const Icon(Icons.receipt_long),
+                    label: const Text('View Receipt'),
+                    style: OutlinedButton.styleFrom(
+                      textStyle: AppTextStyles.chargeButton,
+                      minimumSize: const Size(
+                        AppSpacing.viewReceiptButtonWidth,
+                        AppSpacing.chargeButtonHeight,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: AppSpacing.md),
+                  FilledButton.icon(
+                    // Goes back to the order screen (its cart is already
+                    // empty).
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.add_shopping_cart),
+                    label: const Text('New Order'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.charge,
+                      foregroundColor: AppColors.onCharge,
+                      textStyle: AppTextStyles.chargeButton,
+                      minimumSize: const Size(
+                        AppSpacing.newOrderButtonWidth,
+                        AppSpacing.chargeButtonHeight,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

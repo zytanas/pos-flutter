@@ -8,6 +8,8 @@ import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/widgets/number_keypad.dart';
+import 'package:pos_flutter/widgets/receipt_paper.dart';
 
 void main() {
   // Tests run on the PC, not on Android, so they use the "ffi" version of
@@ -132,6 +134,106 @@ void main() {
   bool isConfirmEnabled(WidgetTester tester) =>
       tester.widget<FilledButton>(confirmButton()).onPressed != null;
 
+  /// Taps keys on the payment dialog's number keypad, in order.
+  /// "⌫" is backspace; anything else is the key's label ("5", "00", "Clear").
+  Future<void> tapKeys(WidgetTester tester, List<String> keys) async {
+    for (final key in keys) {
+      final finder = key == '⌫'
+          ? find.byIcon(Icons.backspace_outlined)
+          : find.descendant(
+              of: find.byType(NumberKeypad),
+              matching: find.text(key),
+            );
+      await tester.tap(finder);
+      await tester.pump();
+    }
+  }
+
+  testWidgets('Keypad: type, backspace, clear, quick buttons', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await addOrderAndCharge(tester);
+
+    // The cash display starts empty; there's no text field for cash, so
+    // the Android keyboard never opens.
+    expect(inDialog('₱0.00'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+
+    // Digits add to the end, like a calculator: 5, 00 → ₱500.
+    await tapKeys(tester, ['5', '00']);
+    expect(inDialog('₱500.00'), findsOneWidget);
+    expect(inDialog('₱155.00'), findsOneWidget); // change
+
+    // Backspace removes the last digit: ₱500 → ₱50 → ₱5 → empty.
+    await tapKeys(tester, ['⌫']);
+    expect(inDialog('₱50.00'), findsOneWidget);
+    expect(find.text('Short by'), findsOneWidget);
+    await tapKeys(tester, ['⌫', '⌫']);
+    expect(inDialog('₱0.00'), findsOneWidget);
+    expect(find.text('Enter the cash received.'), findsOneWidget);
+
+    // Clear empties it in one tap.
+    await tapKeys(tester, ['1', '2', '3', 'Clear']);
+    expect(inDialog('₱0.00'), findsOneWidget);
+
+    // After a quick button, typing starts a new amount: ₱500, then
+    // 5-5-0 gives ₱550 (not ₱500,550).
+    await tester.tap(find.text('₱500'));
+    await tester.pump();
+    await tapKeys(tester, ['5', '5', '0']);
+    expect(inDialog('₱550.00'), findsOneWidget);
+    expect(inDialog('₱205.00'), findsOneWidget); // change
+
+    // Backspace right after a quick button clears it.
+    await tester.tap(find.text('Exact'));
+    await tester.pump();
+    expect(inDialog('₱345.00'), findsWidgets); // cash display + total due
+    await tapKeys(tester, ['⌫']);
+    expect(inDialog('₱0.00'), findsOneWidget);
+
+    // At most 7 digits (₱9,999,999); extra keys are ignored.
+    await tapKeys(tester, ['9', '9', '9', '9', '9', '9', '9', '9', '00']);
+    expect(inDialog('₱9,999,999.00'), findsOneWidget);
+  });
+
+  testWidgets('Order complete: View Receipt shows the receipt preview', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await addOrderAndCharge(tester);
+
+    await tester.tap(find.text('₱500'));
+    await tester.pump();
+    await tester.tap(confirmButton());
+    await pumpUntilFound(tester, find.text('Order #1 complete'));
+
+    await tester.tap(find.text('View Receipt'));
+    await tester.pumpAndSettle();
+    expect(find.text('Receipt — Order #1'), findsOneWidget);
+
+    // The preview shows exactly the formatter's text.
+    final receiptText = tester.widget<Text>(
+      find.descendant(
+        of: find.byType(ReceiptPaper),
+        matching: find.byType(Text),
+      ),
+    );
+    final lines = receiptText.data!.split('\n');
+    expect(lines, contains('Café Latte'));
+    expect(lines, contains('  2 x 140.00              280.00'));
+    expect(lines, contains('TOTAL                     345.00'));
+    expect(lines, contains('Cash received             500.00'));
+    expect(lines, contains('Change                    155.00'));
+    expect(lines, contains(' THIS IS AN ORDER SLIP, NOT AN'));
+
+    // Close goes back to the order complete screen.
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReceiptPaper), findsNothing);
+    expect(find.text('Order #1 complete'), findsOneWidget);
+  });
+
   testWidgets('Cash payment: change, save, order complete, new order', (
     WidgetTester tester,
   ) async {
@@ -147,9 +249,9 @@ void main() {
     final button100 = find.widgetWithText(OutlinedButton, '₱100');
     expect(tester.widget<OutlinedButton>(button100).onPressed, isNull);
 
-    // Typing too little shows how much is missing.
-    await tester.enterText(find.byType(TextField), '300');
-    await tester.pump();
+    // Typing too little on the keypad shows how much is missing.
+    await tapKeys(tester, ['3', '00']);
+    expect(inDialog('₱300.00'), findsOneWidget);
     expect(find.text('Short by'), findsOneWidget);
     expect(inDialog('₱45.00'), findsOneWidget);
     expect(isConfirmEnabled(tester), isFalse);
