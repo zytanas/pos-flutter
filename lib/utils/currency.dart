@@ -22,3 +22,42 @@ String formatPeso(int centavos) {
   // template literals. `\$` would print a literal dollar sign.
   return '$sign₱$pesosText.$centsText';
 }
+
+/// What a peso amount text field accepts while typing: up to 7 digits
+/// (₱9,999,999), optionally a dot, and up to 2 decimals. Empty is allowed so
+/// the field can be cleared.
+final RegExp pesoInputPattern = RegExp(r'^\d{0,7}(\.\d{0,2})?$');
+
+/// Reads what the cashier typed (in pesos, e.g. "500" or "345.50") as
+/// centavos (50000, 34550). Returns `null` if it isn't a valid amount yet,
+/// like "" or ".".
+///
+/// This reads the digits directly instead of using `double.parse`, so
+/// "0.29" becomes exactly 29 centavos, never 28.999...
+int? parsePesoInput(String text) {
+  final match = RegExp(r'^(\d*)(?:\.(\d{0,2}))?$').firstMatch(text.trim());
+  if (match == null) {
+    return null;
+  }
+
+  // Dart note: `group(1)` is the first `(...)` in the pattern, like
+  // `match[1]` in JS. It can be null when that part didn't match, so
+  // `?? ''` turns null into an empty string.
+  final pesosText = match.group(1) ?? '';
+  final centsText = match.group(2) ?? '';
+  if (pesosText.isEmpty && centsText.isEmpty) {
+    return null;
+  }
+
+  final pesos = pesosText.isEmpty ? 0 : int.parse(pesosText);
+  // "5" after the dot means 50 centavos, so pad on the right: "5" → "50".
+  final cents = int.parse(centsText.padRight(2, '0'));
+  return pesos * 100 + cents;
+}
+
+/// The opposite of [parsePesoInput]: 34550 → "345.50". No ₱ sign or commas,
+/// because it goes into a text field the cashier may keep editing.
+String centavosToInput(int centavos) {
+  final cents = (centavos % 100).toString().padLeft(2, '0');
+  return '${centavos ~/ 100}.$cents';
+}

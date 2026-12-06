@@ -1,9 +1,11 @@
 import 'package:pos_flutter/models/cart_item.dart';
+import 'package:pos_flutter/models/discount.dart';
+import 'package:pos_flutter/models/payment.dart';
 
-/// A completed order, saved when the cashier presses "Charge".
+/// A completed order, saved when the cashier confirms the payment.
 ///
 /// In the database a sale is split over two tables:
-///   - `sales`:      one row per order (when, subtotal, total)
+///   - `sales`:      one row per order (when, totals, payment, discount)
 ///   - `sale_items`: one row per line in that order (what, how many, price)
 /// They are linked by `sale_items.sale_id`, which holds the `sales.id`.
 ///
@@ -18,9 +20,16 @@ class Sale {
   final DateTime createdAt;
   final int subtotal;
 
-  /// Same as subtotal for now. Discounts (phase 3) will make them differ.
+  /// What the customer paid: subtotal minus the discount.
   final int total;
   final List<SaleItem> items;
+
+  /// How it was paid. `null` only for sales saved before payments were
+  /// recorded (database version 1).
+  final Payment? payment;
+
+  /// The Senior Citizen / PWD discount, or `null` if there was none.
+  final Discount? discount;
 
   const Sale({
     this.id,
@@ -28,21 +37,51 @@ class Sale {
     required this.subtotal,
     required this.total,
     required this.items,
+    this.payment,
+    this.discount,
   });
 
-  /// Builds an unsaved sale from the cart.
+  /// The discount in centavos, 0 when there is none.
+  ///
+  /// Dart note: `discount?.amount` reads `amount` only if `discount` isn't
+  /// null (otherwise the whole thing is null), like JS optional chaining.
+  /// `?? 0` then turns null into 0.
+  int get discountAmount => discount?.amount ?? 0;
+
+  /// Builds an unsaved sale from the cart, the payment and the optional
+  /// discount. The total is worked out here so it always matches.
   ///
   /// Dart note: a `factory` constructor is a constructor that runs code and
   /// returns an object, instead of just assigning fields. You still call it
-  /// like a constructor: `Sale.fromCart(cartItems, total: 28000)`.
-  factory Sale.fromCart(List<CartItem> cartItems, {required int total}) {
+  /// like a constructor: `Sale.fromCart(cartItems, payment: ...)`.
+  factory Sale.fromCart(
+    List<CartItem> cartItems, {
+    required Payment payment,
+    Discount? discount,
+  }) {
     final items = cartItems.map(SaleItem.fromCartItem).toList();
     final subtotal = items.fold(0, (sum, item) => sum + item.lineTotal);
     return Sale(
       createdAt: DateTime.now(),
       subtotal: subtotal,
+      total: subtotal - (discount?.amount ?? 0),
+      items: items,
+      payment: payment,
+      discount: discount,
+    );
+  }
+
+  /// A copy of this sale with its database id filled in, used right after
+  /// it's saved.
+  Sale withId(int id) {
+    return Sale(
+      id: id,
+      createdAt: createdAt,
+      subtotal: subtotal,
       total: total,
       items: items,
+      payment: payment,
+      discount: discount,
     );
   }
 
@@ -59,6 +98,12 @@ class Sale {
       'created_at': createdAt.millisecondsSinceEpoch,
       'subtotal': subtotal,
       'total': total,
+      // Dart note: `...` spreads one map into another, like JS `{...a}`.
+      // `...?` skips it when the value is null, so a sale without a
+      // discount simply leaves those columns out (discount_amount then
+      // defaults to 0 in the database).
+      ...?payment?.toMap(),
+      ...?discount?.toMap(),
     };
   }
 
@@ -75,6 +120,8 @@ class Sale {
       subtotal: row['subtotal'] as int,
       total: row['total'] as int,
       items: items,
+      payment: Payment.fromMap(row),
+      discount: Discount.fromMap(row),
     );
   }
 }

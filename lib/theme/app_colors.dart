@@ -18,8 +18,11 @@ class AppColors {
   static const Color charge = Color(0xFF1B5E20);
   static const Color onCharge = Color(0xFFFFFFFF);
 
-  // Destructive actions (remove, clear)
+  // Destructive actions (remove, clear), and "not enough cash".
   static const Color danger = Color(0xFFB71C1C);
+
+  // Change due and "order complete": good news, money is settled.
+  static const Color success = Color(0xFF1B5E20);
 
   // Surfaces
   static const Color background = Color(0xFFF3EEE8); // warm off-white

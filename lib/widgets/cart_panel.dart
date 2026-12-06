@@ -21,8 +21,7 @@ class CartPanel extends StatelessWidget {
   final ValueChanged<CartItem> onRemove;
   final VoidCallback onClear;
 
-  /// `null` disables the Charge button (used while an order is saving, so
-  /// a double tap can't save the same order twice).
+  /// Opens the payment dialog. `null` disables the Charge button.
   final VoidCallback? onCharge;
 
   const CartPanel({

@@ -26,4 +26,10 @@ class AppSpacing {
 
   /// Max width of one menu tile. The grid fits as many columns as it can.
   static const double menuTileMaxWidth = 200;
+
+  /// Max width of the payment dialog (two columns side by side).
+  static const double paymentDialogMaxWidth = 980;
+
+  /// Width of the "New Order" button on the order-complete screen.
+  static const double newOrderButtonWidth = 360;
 }

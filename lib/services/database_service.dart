@@ -38,7 +38,11 @@ class DatabaseService {
   static const String _fileName = 'pos.db';
 
   /// Bump this when the table layout changes (see the class comment).
-  static const int _version = 1;
+  ///
+  /// History:
+  ///   1  phase 2: menu_items, sales, sale_items
+  ///   2  phase 3: payment and Senior/PWD discount columns on sales
+  static const int _version = 2;
 
   final DatabaseFactory _factory;
   final String? _customPath;
@@ -66,6 +70,7 @@ class DatabaseService {
         version: _version,
         onConfigure: _onConfigure,
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
       ),
     );
   }
@@ -103,12 +108,16 @@ class DatabaseService {
 
     // `AUTOINCREMENT` makes SQLite number sales 1, 2, 3, ... and never reuse
     // a number, so each order number stays unique.
+    //
+    // The payment/discount columns (version 2) must match what `_onUpgrade`
+    // adds, column for column. A test checks this.
     batch.execute('''
       CREATE TABLE sales (
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        created_at INTEGER NOT NULL,  -- milliseconds since 1970 (UTC)
-        subtotal   INTEGER NOT NULL,  -- centavos
-        total      INTEGER NOT NULL   -- centavos
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at         INTEGER NOT NULL,  -- milliseconds since 1970 (UTC)
+        subtotal           INTEGER NOT NULL,  -- centavos
+        total              INTEGER NOT NULL,  -- centavos, after discount
+        $_salesColumnsV2
       )
     ''');
 
@@ -140,6 +149,54 @@ class DatabaseService {
 
     // `noResult: true` means "don't send back a result for each command",
     // since we don't need them here.
+    await batch.commit(noResult: true);
+  }
+
+  /// Columns added to `sales` in version 2 (phase 3). Used both by
+  /// `_onCreate` (new installs) and `_onUpgrade` (existing installs), so the
+  /// two can't drift apart.
+  ///
+  /// All are allowed to be empty (NULL) because sales saved before version 2
+  /// have no payment details: we don't know how they were paid, and making
+  /// up a value would make reports wrong. `discount_amount` is the exception:
+  /// those old sales had no discount, so 0 is correct.
+  static const List<String> _salesColumnsAddedInV2 = [
+    'payment_method TEXT', // 'cash' or 'gcash'
+    'cash_received INTEGER', // centavos, cash only
+    'change_amount INTEGER', // centavos, 0 for GCash
+    'discount_type TEXT', // 'senior_citizen', 'pwd' or NULL
+    'discount_amount INTEGER NOT NULL DEFAULT 0', // centavos
+    'discount_name TEXT', // customer name on the discount
+    'discount_id_number TEXT', // Senior Citizen / PWD ID number
+    'gcash_reference TEXT', // optional, typed by the cashier
+  ];
+
+  /// The v2 columns as one piece of CREATE TABLE text:
+  /// "payment_method TEXT,\n cash_received INTEGER, ..."
+  static String get _salesColumnsV2 =>
+      _salesColumnsAddedInV2.join(',\n        ');
+
+  /// Runs when an existing database file has an older version than
+  /// `_version` (the tablet had an older copy of the app). Each step changes
+  /// the tables in place, so saved sales are kept.
+  ///
+  /// sqflite runs this inside a transaction: if any step fails, the database
+  /// is left exactly as it was, still at the old version.
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    final batch = db.batch();
+
+    if (oldVersion < 2) {
+      // `ALTER TABLE ... ADD COLUMN` adds an empty column to every existing
+      // row without touching the data already there.
+      for (final column in _salesColumnsAddedInV2) {
+        batch.execute('ALTER TABLE sales ADD COLUMN $column');
+      }
+    }
+
+    // Future versions go here, e.g. `if (oldVersion < 3) { ... }`. Keeping
+    // them as separate `if`s (not `else if`) means a tablet that skipped
+    // several app updates runs every step it missed, in order.
+
     await batch.commit(noResult: true);
   }
 

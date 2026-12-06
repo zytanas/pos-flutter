@@ -2,12 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/models/cart_item.dart';
 import 'package:pos_flutter/models/menu_item.dart';
-import 'package:pos_flutter/models/sale.dart';
+import 'package:pos_flutter/screens/order_complete_screen.dart';
+import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
-import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/widgets/cart_panel.dart';
 import 'package:pos_flutter/widgets/category_tabs.dart';
 import 'package:pos_flutter/widgets/menu_tile.dart';
@@ -41,9 +41,6 @@ class _OrderScreenState extends State<OrderScreen> {
   List<MenuItem> _menuItems = [];
   bool _isLoadingMenu = true;
   bool _menuLoadFailed = false;
-
-  /// True while a sale is being saved. Disables the Charge button.
-  bool _isSaving = false;
 
   /// Dart/Flutter note: `initState()` runs once, when the screen first
   /// appears, like Vue's `mounted()`. It can't be `async` itself, so it
@@ -109,7 +106,8 @@ class _OrderScreenState extends State<OrderScreen> {
   int get _subtotal =>
       _cartItems.fold(0, (sum, cartItem) => sum + cartItem.lineTotal);
 
-  /// Same as subtotal for now. Senior/PWD discounts come in phase 3.
+  /// Same as subtotal here: the Senior/PWD discount is chosen in the
+  /// payment dialog, after Charge is pressed.
   int get _total => _subtotal;
 
   int _quantityInCart(MenuItem item) {
@@ -199,49 +197,31 @@ class _OrderScreenState extends State<OrderScreen> {
     }
   }
 
-  /// Saves the current order as a Sale, then clears the cart for the next
-  /// customer. (Phase 3 will put a payment dialog in front of this.)
+  /// Opens the payment dialog. If the cashier confirms, the dialog saves the
+  /// sale; we then clear the cart and show the order-complete screen.
+  /// If they cancel, nothing is saved and the cart stays as it was.
   Future<void> _charge() async {
-    if (_isSaving || _cartItems.isEmpty) return;
+    if (_cartItems.isEmpty) return;
+
+    final savedSale = await showPaymentDialog(
+      context: context,
+      cartItems: _cartItems,
+      databaseService: widget.databaseService,
+    );
+    if (savedSale == null || !mounted) return;
 
     setState(() {
-      _isSaving = true;
+      _cartItems.clear();
     });
 
-    final sale = Sale.fromCart(_cartItems, total: _total);
-    // Grab the messenger now: after an `await`, `context` might no longer
-    // be safe to use.
-    final messenger = ScaffoldMessenger.of(context);
-
-    try {
-      final saleId = await widget.databaseService.insertSale(sale);
-      if (!mounted) return;
-      setState(() {
-        _cartItems.clear();
-      });
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text('Order #$saleId saved · ${formatPeso(sale.total)}'),
-        ),
-      );
-    } catch (error, stackTrace) {
-      // The cart is kept, so the cashier can simply try again.
-      debugPrint('Could not save sale: $error\n$stackTrace');
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Could not save the order. Please try again.'),
-          backgroundColor: AppColors.danger,
-        ),
-      );
-    } finally {
-      // Dart note: `finally` runs whether the try succeeded or failed,
-      // same as in JS.
-      if (mounted) {
-        setState(() {
-          _isSaving = false;
-        });
-      }
-    }
+    // Flutter note: Navigator works like a stack of screens (similar to
+    // Vue Router's history). `push` puts a new screen on top; that screen's
+    // "New Order" button calls `pop` to come back here.
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => OrderCompleteScreen(sale: savedSale),
+      ),
+    );
   }
 
   // ---------- UI ----------
@@ -265,7 +245,7 @@ class _OrderScreenState extends State<OrderScreen> {
                 onDecrease: _decreaseQuantity,
                 onRemove: _removeFromCart,
                 onClear: _confirmClearCart,
-                onCharge: _isSaving ? null : _charge,
+                onCharge: _charge,
               ),
             ),
           ],

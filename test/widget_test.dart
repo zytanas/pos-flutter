@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:pos_flutter/main.dart';
+import 'package:pos_flutter/models/discount.dart';
+import 'package:pos_flutter/models/payment.dart';
+import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
 
@@ -99,28 +102,152 @@ void main() {
     expect(find.text('Charge ₱0.00'), findsOneWidget);
   });
 
-  testWidgets('Charge saves the order as a sale and clears the cart', (
-    WidgetTester tester,
-  ) async {
-    await openApp(tester);
-
-    // 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00
+  /// Adds 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00, then
+  /// presses Charge to open the payment dialog.
+  Future<void> addOrderAndCharge(WidgetTester tester) async {
     await tester.tap(find.text('Café Latte'));
     await tester.tap(find.text('Café Latte').first);
     await tester.tap(find.text('Ensaymada'));
     await tester.pump();
-
     await tester.tap(find.text('Charge ₱345.00'));
-    await pumpUntilFound(tester, find.text('Order #1 saved · ₱345.00'));
-    expect(find.text('Charge ₱0.00'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Payment'), findsOneWidget);
+  }
 
-    // Read the sale back from the database (real work, so use runAsync).
-    final sale = await tester.runAsync(() => db.getSale(1));
-    expect(sale, isNotNull);
-    expect(sale!.total, 34500);
+  /// Text inside the payment dialog only. Some amounts also appear behind
+  /// it, e.g. ₱155.00 is the Spanish Latte's price on the menu.
+  Finder inDialog(String text) => find.descendant(
+    of: find.byType(PaymentDialog),
+    matching: find.text(text),
+  );
+
+  /// The dialog's Confirm button. Its label includes the amount
+  /// ("Confirm ₱345.00"), so find the text starting with "Confirm", then the
+  /// button around it.
+  Finder confirmButton() => find.ancestor(
+    of: find.textContaining(RegExp(r'^Confirm')),
+    matching: find.byType(FilledButton),
+  );
+
+  bool isConfirmEnabled(WidgetTester tester) =>
+      tester.widget<FilledButton>(confirmButton()).onPressed != null;
+
+  testWidgets('Cash payment: change, save, order complete, new order', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await addOrderAndCharge(tester);
+
+    // Nothing entered yet → can't confirm.
+    expect(find.text('Total due'), findsOneWidget);
+    expect(find.text('Enter the cash received.'), findsOneWidget);
+    expect(isConfirmEnabled(tester), isFalse);
+
+    // ₱100 and ₱200 can't pay ₱345, so they're disabled.
+    final button100 = find.widgetWithText(OutlinedButton, '₱100');
+    expect(tester.widget<OutlinedButton>(button100).onPressed, isNull);
+
+    // Typing too little shows how much is missing.
+    await tester.enterText(find.byType(TextField), '300');
+    await tester.pump();
+    expect(find.text('Short by'), findsOneWidget);
+    expect(inDialog('₱45.00'), findsOneWidget);
+    expect(isConfirmEnabled(tester), isFalse);
+
+    // ₱500 quick button → change ₱155.00.
+    await tester.tap(find.text('₱500'));
+    await tester.pump();
+    expect(inDialog('₱155.00'), findsOneWidget);
+    expect(isConfirmEnabled(tester), isTrue);
+
+    await tester.tap(confirmButton());
+    await pumpUntilFound(tester, find.text('Order #1 complete'));
+    expect(find.text('Change ₱155.00'), findsOneWidget);
+
+    // Saved with the payment details (real work, so use runAsync).
+    final sale = (await tester.runAsync(() => db.getSale(1)))!;
+    expect(sale.subtotal, 34500);
+    expect(sale.total, 34500);
     expect(sale.items.length, 2);
     expect(sale.items[0].name, 'Café Latte');
     expect(sale.items[0].quantity, 2);
-    expect(sale.items[0].lineTotal, 28000);
+    expect(sale.payment!.method, PaymentMethod.cash);
+    expect(sale.payment!.cashReceived, 50000);
+    expect(sale.payment!.changeAmount, 15500);
+    expect(sale.discount, isNull);
+
+    // New Order → back to an empty cart.
+    await tester.tap(find.text('New Order'));
+    await tester.pumpAndSettle();
+    expect(find.text('Charge ₱0.00'), findsOneWidget);
+  });
+
+  testWidgets('Senior discount with GCash payment', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await addOrderAndCharge(tester);
+
+    // Turn on the discount: 20% of ₱345.00 = ₱69.00 → ₱276.00 due.
+    await tester.tap(find.text('Senior Citizen / PWD'));
+    await tester.pump();
+    expect(inDialog('−₱69.00'), findsOneWidget);
+    expect(inDialog('₱276.00'), findsOneWidget);
+
+    // Switch to GCash: no cash needed, but the name and ID are.
+    await tester.tap(find.text('GCash'));
+    await tester.pump();
+    expect(
+      find.text("Enter the customer's name for the discount."),
+      findsOneWidget,
+    );
+    expect(isConfirmEnabled(tester), isFalse);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Customer name'),
+      '  Lola Remedios ',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Senior Citizen ID number'),
+      'SC-12345',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'GCash reference no. (optional)'),
+      '1029384756',
+    );
+    await tester.pump();
+    expect(isConfirmEnabled(tester), isTrue);
+
+    await tester.tap(confirmButton());
+    await pumpUntilFound(tester, find.text('Order #1 complete'));
+    expect(find.text('Total ₱276.00 · Paid by GCash'), findsOneWidget);
+
+    final sale = (await tester.runAsync(() => db.getSale(1)))!;
+    expect(sale.subtotal, 34500);
+    expect(sale.discountAmount, 6900);
+    expect(sale.total, 27600);
+    expect(sale.discount!.type, DiscountType.seniorCitizen);
+    expect(sale.discount!.customerName, 'Lola Remedios'); // trimmed
+    expect(sale.discount!.idNumber, 'SC-12345');
+    expect(sale.payment!.method, PaymentMethod.gcash);
+    expect(sale.payment!.gcashReference, '1029384756');
+    expect(sale.payment!.changeAmount, 0);
+  });
+
+  testWidgets('Cancel closes the dialog without saving', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await addOrderAndCharge(tester);
+
+    await tester.tap(find.text('Exact'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Dialog gone, cart unchanged, nothing saved.
+    expect(find.text('Payment'), findsNothing);
+    expect(find.text('Charge ₱345.00'), findsOneWidget);
+    expect(await tester.runAsync(() => db.getSale(1)), isNull);
   });
 }

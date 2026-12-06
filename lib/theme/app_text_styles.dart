@@ -68,4 +68,100 @@ class AppTextStyles {
     fontSize: 24,
     fontWeight: FontWeight.w800,
   );
+
+  // ---------- Payment dialog ----------
+
+  static const TextStyle dialogTitle = TextStyle(
+    fontSize: 26,
+    fontWeight: FontWeight.w700,
+    color: AppColors.textPrimary,
+  );
+
+  /// Small headings inside the dialog ("Discount", "Payment method").
+  static const TextStyle sectionLabel = TextStyle(
+    fontSize: 18,
+    fontWeight: FontWeight.w700,
+    color: AppColors.textSecondary,
+  );
+
+  /// Subtotal and discount lines.
+  static const TextStyle amountLine = TextStyle(
+    fontSize: 22,
+    color: AppColors.textPrimary,
+  );
+
+  static const TextStyle totalDueLabel = TextStyle(
+    fontSize: 26,
+    fontWeight: FontWeight.w700,
+    color: AppColors.textPrimary,
+  );
+
+  static const TextStyle totalDue = TextStyle(
+    fontSize: 44,
+    fontWeight: FontWeight.w800,
+    color: AppColors.textPrimary,
+  );
+
+  /// What the cashier types in the dialog's text fields.
+  static const TextStyle input = TextStyle(
+    fontSize: 22,
+    color: AppColors.textPrimary,
+  );
+
+  /// The big "cash received" field.
+  static const TextStyle cashInput = TextStyle(
+    fontSize: 32,
+    fontWeight: FontWeight.w700,
+    color: AppColors.textPrimary,
+  );
+
+  static const TextStyle changeLabel = TextStyle(
+    fontSize: 22,
+    fontWeight: FontWeight.w600,
+    color: AppColors.textPrimary,
+  );
+
+  static const TextStyle changeAmount = TextStyle(
+    fontSize: 40,
+    fontWeight: FontWeight.w800,
+    color: AppColors.success,
+  );
+
+  /// "Short by ₱45.00": same size as the change, in red.
+  static const TextStyle shortAmount = TextStyle(
+    fontSize: 32,
+    fontWeight: FontWeight.w800,
+    color: AppColors.danger,
+  );
+
+  /// Dialog buttons (Cancel, Confirm, quick cash buttons, segments).
+  static const TextStyle button = TextStyle(
+    fontSize: 20,
+    fontWeight: FontWeight.w700,
+  );
+
+  /// Why Confirm is disabled, shown next to it.
+  static const TextStyle hint = TextStyle(
+    fontSize: 16,
+    color: AppColors.danger,
+  );
+
+  // ---------- Order complete screen ----------
+
+  static const TextStyle completeTitle = TextStyle(
+    fontSize: 34,
+    fontWeight: FontWeight.w800,
+    color: AppColors.textPrimary,
+  );
+
+  static const TextStyle completeChange = TextStyle(
+    fontSize: 56,
+    fontWeight: FontWeight.w800,
+    color: AppColors.success,
+  );
+
+  static const TextStyle completeDetail = TextStyle(
+    fontSize: 22,
+    color: AppColors.textSecondary,
+  );
 }
