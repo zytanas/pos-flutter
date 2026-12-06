@@ -104,6 +104,46 @@ void main() {
     expect(find.text('Charge ₱0.00'), findsOneWidget);
   });
 
+  testWidgets('Navigation rail: placeholders, and the cart survives', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+
+    // Put something in the cart first.
+    await tester.tap(find.text('Café Latte'));
+    await tester.pump();
+    expect(find.text('Charge ₱140.00'), findsOneWidget);
+
+    // Each section opens its placeholder page.
+    final placeholders = {
+      'History': 'Coming in phase 8',
+      'Menu': 'Coming in phase 6',
+      'Reports': 'Coming in phase 11',
+      'Settings': 'Coming in phase 9',
+    };
+    // Dart note: `MapEntry(key: label, value: message)` unpacks each entry
+    // into two variables, like `for (const [label, message] of
+    // Object.entries(placeholders))` in JS.
+    for (final MapEntry(key: label, value: message) in placeholders.entries) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+      expect(find.text(message), findsOneWidget);
+      // The order screen is hidden (but kept alive) meanwhile.
+      expect(find.text('Americano'), findsNothing);
+    }
+
+    // Lock does nothing yet: still on Settings.
+    await tester.tap(find.text('Lock'));
+    await tester.pump();
+    expect(find.text('Coming in phase 9'), findsOneWidget);
+
+    // Back to Order: the cart is still there.
+    await tester.tap(find.text('Order'));
+    await tester.pump();
+    expect(find.text('Americano'), findsOneWidget);
+    expect(find.text('Charge ₱140.00'), findsOneWidget);
+  });
+
   /// Adds 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00, then
   /// presses Charge to open the payment dialog.
   Future<void> addOrderAndCharge(WidgetTester tester) async {

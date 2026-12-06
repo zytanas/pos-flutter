@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:pos_flutter/screens/order_screen.dart';
+import 'package:pos_flutter/screens/app_shell.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/theme/app_theme.dart';
 
@@ -34,7 +34,7 @@ class PosApp extends StatelessWidget {
       title: 'POS',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
-      home: OrderScreen(databaseService: databaseService),
+      home: AppShell(databaseService: databaseService),
     );
   }
 }

@@ -66,6 +66,11 @@ class AppSizes {
   /// Navigation rail.
   static const double navRailWidth = 84;
 
+  /// One item in the navigation rail (icon + label), and the amber app
+  /// icon at its top.
+  static const double navItemHeight = 60;
+  static const double appIcon = 44;
+
   /// Cart panel on the order screen.
   static const double cartPanelWidth = 400;
 
@@ -74,6 +79,9 @@ class AppSizes {
 
   /// Icons in the navigation rail and the keypad's backspace.
   static const double iconLarge = 24;
+
+  /// Big decorative icons (placeholder pages).
+  static const double iconXLarge = 32;
 
   /// On/off switch.
   static const double switchWidth = 48;

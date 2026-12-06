@@ -87,6 +87,11 @@ class AppTextStyles {
   /// What the cashier types into text fields: item size, body weight.
   static final TextStyle input = item.copyWith(fontWeight: FontWeight.w500);
 
+  /// Navigation rail labels ("Order", "History"): caption size, semibold.
+  static final TextStyle navLabel = caption.copyWith(
+    fontWeight: FontWeight.w600,
+  );
+
   /// Number keypad digits. Larger than the scale so keys read at arm's
   /// length; matched to the keypad in Payment.png.
   static const TextStyle keypadKey = TextStyle(

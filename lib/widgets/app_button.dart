@@ -84,11 +84,14 @@ class AppButton extends StatelessWidget {
       AppButtonSize.large => AppSizes.buttonLarge,
     };
     final textStyle =
-        (size == AppButtonSize.small ? AppTextStyles.item : AppTextStyles.heading)
+        (size == AppButtonSize.small
+                ? AppTextStyles.item
+                : AppTextStyles.heading)
             .tabular
             .copyWith(color: colors.foreground);
-    final horizontalPadding =
-        size == AppButtonSize.small ? AppSpacing.s16 : AppSpacing.s24;
+    final horizontalPadding = size == AppButtonSize.small
+        ? AppSpacing.s16
+        : AppSpacing.s24;
 
     final shape = RoundedRectangleBorder(
       borderRadius: AppRadius.button,

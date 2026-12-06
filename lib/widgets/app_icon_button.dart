@@ -39,20 +39,23 @@ class AppIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final isEnabled = onPressed != null;
 
-    final (Color background, Color foreground, Color? border) =
-        switch (variant) {
-          AppIconButtonVariant.normal => (AppColors.ink, AppColors.onInk, null),
-          AppIconButtonVariant.outlined => (
-            AppColors.surface,
-            AppColors.ink,
-            AppColors.borderStrong,
-          ),
-          AppIconButtonVariant.danger => (
-            AppColors.dangerSoft,
-            AppColors.danger,
-            null,
-          ),
-        };
+    final (
+      Color background,
+      Color foreground,
+      Color? border,
+    ) = switch (variant) {
+      AppIconButtonVariant.normal => (AppColors.ink, AppColors.onInk, null),
+      AppIconButtonVariant.outlined => (
+        AppColors.surface,
+        AppColors.ink,
+        AppColors.borderStrong,
+      ),
+      AppIconButtonVariant.danger => (
+        AppColors.dangerSoft,
+        AppColors.danger,
+        null,
+      ),
+    };
     // Dart note: `(a, b, c)` above is a "record", a small fixed group of
     // values (like returning `[a, b, c]` from a JS function and
     // destructuring it, but each position keeps its own type).
