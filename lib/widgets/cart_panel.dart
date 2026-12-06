@@ -20,7 +20,10 @@ class CartPanel extends StatelessWidget {
   final ValueChanged<CartItem> onDecrease;
   final ValueChanged<CartItem> onRemove;
   final VoidCallback onClear;
-  final VoidCallback onCharge;
+
+  /// `null` disables the Charge button (used while an order is saving, so
+  /// a double tap can't save the same order twice).
+  final VoidCallback? onCharge;
 
   const CartPanel({
     super.key,
@@ -47,9 +50,7 @@ class CartPanel extends StatelessWidget {
         children: [
           _buildHeader(isEmpty),
           const Divider(height: 1),
-          Expanded(
-            child: isEmpty ? _buildEmptyMessage() : _buildItemList(),
-          ),
+          Expanded(child: isEmpty ? _buildEmptyMessage() : _buildItemList()),
           const Divider(height: 1),
           _buildTotals(isEmpty),
         ],

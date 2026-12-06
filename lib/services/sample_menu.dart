@@ -1,18 +1,18 @@
 import 'package:pos_flutter/models/menu_item.dart';
 
-// TEMPORARY: a hardcoded coffee shop menu for phase 1.
-// In phase 2 this will be replaced by menu data loaded from the local
-// database (database_service.dart).
-
-/// Categories in the order they appear as tabs (after "All").
-const List<String> sampleCategories = [
-  'Coffee',
-  'Non-Coffee',
-  'Pastries',
-  'Add-ons',
-];
+// SEED DATA: the starter coffee shop menu.
+//
+// This list is copied into the database the very first time the app is
+// opened (see DatabaseService._onCreate). After that the app reads the menu
+// from the database only, so changing this file does NOT change the menu on
+// a device that already has a database. (Uninstall the app, or clear its
+// storage, to start fresh.)
+//
+// Items keep this order in the grid, and categories appear as tabs in the
+// order they first show up here.
 
 /// Prices are in centavos: 14000 means ₱140.00.
+// dart format off
 const List<MenuItem> sampleMenu = [
   // Coffee
   MenuItem(id: 'cof-americano', name: 'Americano', price: 12000, category: 'Coffee'),
@@ -35,3 +35,4 @@ const List<MenuItem> sampleMenu = [
   MenuItem(id: 'add-oat', name: 'Oat Milk', price: 3500, category: 'Add-ons'),
   MenuItem(id: 'add-syrup', name: 'Vanilla Syrup', price: 2000, category: 'Add-ons'),
 ];
+// dart format on

@@ -27,4 +27,32 @@ class MenuItem {
     required this.price,
     required this.category,
   });
+
+  /// Converts this item into a row for the `menu_items` table.
+  ///
+  /// SQLite works with maps of column name → value. The keys use
+  /// snake_case because that is the usual style for SQL column names.
+  /// `sortOrder` decides where the item shows in the grid.
+  Map<String, Object?> toMap({required int sortOrder}) {
+    return {
+      'id': id,
+      'name': name,
+      'price': price,
+      'category': category,
+      'sort_order': sortOrder,
+    };
+  }
+
+  /// Builds a MenuItem from a `menu_items` row.
+  ///
+  /// Dart note: `as String` / `as int` tell Dart what type each value is,
+  /// because database rows come back as `Object?` (could be anything).
+  factory MenuItem.fromMap(Map<String, Object?> row) {
+    return MenuItem(
+      id: row['id'] as String,
+      name: row['name'] as String,
+      price: row['price'] as int,
+      category: row['category'] as String,
+    );
+  }
 }
