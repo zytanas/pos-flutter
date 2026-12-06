@@ -4,6 +4,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:pos_flutter/main.dart';
 import 'package:pos_flutter/models/discount.dart';
+import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
@@ -332,7 +333,7 @@ void main() {
     await tester.pump();
     await typePin(tester, '2468');
     await tester.tap(find.text('Save PIN'));
-    await pumpUntilFound(tester, find.text('12 items · drag to reorder'));
+    await pumpUntilFound(tester, find.textContaining('drag to reorder'));
   }
 
   /// [matching] inside the Menu management row for [name].
@@ -535,6 +536,196 @@ void main() {
     expect(find.text('3 items · drag to reorder'), findsOneWidget);
     expect(find.text('Ube Latte'), findsNothing);
     expect(find.text('Edit item'), findsNothing);
+  });
+
+  testWidgets('Categories: add, check names, rename, reorder, delete', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await unlockMenu(tester);
+
+    Finder button(String label) => find.widgetWithText(AppButton, label);
+    Finder tile(String name) => find.widgetWithText(CategoryListTile, name);
+
+    // --- Add, with the name checks. ---
+    await tester.tap(button('Add category'));
+    await tester.pumpAndSettle();
+    expect(find.text('New category'), findsOneWidget);
+    await tester.tap(button('Add category').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a category name.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'coffee');
+    await tester.tap(button('Add category').last);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('There is already a category called "coffee".'),
+      findsOneWidget,
+    );
+    await tester.enterText(find.byType(TextField), 'Milk Tea');
+    await tester.tap(button('Add category').last);
+    await pumpUntilFound(
+      tester,
+      find.text('"Milk Tea" added. Use "Add item" to fill it.'),
+    );
+    await tester.pumpAndSettle();
+    // The new category is selected, and empty.
+    expect(find.text('0 items · drag to reorder'), findsOneWidget);
+    expect(find.text('No items in this category yet.'), findsOneWidget);
+
+    // --- Rename it. ---
+    await tester.tap(find.bySemanticsLabel('Edit category'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Milk Teas');
+    await tester.tap(button('Save'));
+    await pumpUntilFound(tester, find.text('Renamed to "Milk Teas".'));
+    expect(tile('Milk Teas'), findsOneWidget);
+
+    // --- A category with items can't be deleted. ---
+    await tester.tap(tile('Pastries'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Edit category'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('first move its 3 items'), findsOneWidget);
+    expect(tester.widget<AppButton>(button('Delete')).onPressed, isNull);
+    await tester.tap(button('Cancel'));
+    await tester.pumpAndSettle();
+
+    // --- Hold Milk Teas and drag it to the top. ---
+    final start = tester.getCenter(tile('Milk Teas'));
+    final target = tester.getCenter(tile('Coffee')).dy - 30;
+    final gesture = await tester.startGesture(start);
+    await tester.pump(const Duration(seconds: 1)); // longer than a long press
+    for (var step = 1; step <= 10; step++) {
+      await gesture.moveTo(
+        Offset(start.dx, start.dy - (start.dy - target) * step / 10),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    final menu = (await tester.runAsync(db.getMenu))!;
+    expect(menu.categories.map((c) => c.name), [
+      'Milk Teas',
+      'Coffee',
+      'Non-Coffee',
+      'Pastries',
+    ]);
+
+    // The Order screen's tabs follow.
+    await goTo(tester, 'Order');
+    await pumpUntilFound(tester, find.text('Milk Teas'));
+    expect(
+      tester.getCenter(find.text('Milk Teas')).dx,
+      lessThan(tester.getCenter(find.text('Coffee').first).dx),
+    );
+
+    // --- Delete the empty one. ---
+    await goTo(tester, 'Menu');
+    await tester.tap(tile('Milk Teas'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Edit category'));
+    await tester.pumpAndSettle();
+    await tester.tap(button('Delete'));
+    await pumpUntilFound(tester, find.text('"Milk Teas" deleted.'));
+    expect(tile('Milk Teas'), findsNothing);
+    expect(find.text('12 items · drag to reorder'), findsOneWidget);
+  });
+
+  testWidgets('Add-ons: add, edit, delete; drinks offer the changes', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester);
+    await unlockMenu(tester);
+    Finder button(String label) => find.widgetWithText(AppButton, label);
+    Finder field(int index) => find.byType(TextField).at(index);
+
+    await tester.tap(find.widgetWithText(CategoryListTile, 'Add-ons'));
+    await tester.pumpAndSettle();
+    expect(find.text('4 add-ons · drag to reorder'), findsOneWidget);
+    expect(find.text('Free'), findsOneWidget); // Warmed
+
+    // --- Add one, with the checks. ---
+    await tester.tap(button('Add add-on'));
+    await tester.pumpAndSettle();
+    expect(find.text('New add-on'), findsOneWidget);
+    await tester.tap(button('Add add-on').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter the add-on name.'), findsOneWidget);
+    expect(find.text('Enter a price (0 if free).'), findsOneWidget);
+    await tester.enterText(field(0), 'oat milk');
+    await tester.enterText(field(1), '15');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('There is already an add-on called "oat milk".'),
+      findsOneWidget,
+    );
+    await tester.enterText(field(0), 'Pearls');
+    await tester.tap(button('Add add-on').last);
+    await pumpUntilFound(tester, find.text('Pearls added to the add-ons.'));
+    expect(find.text('+₱15.00'), findsOneWidget);
+    expect(find.text('Not offered on any item yet'), findsOneWidget);
+
+    // --- Oat milk now costs ₱40. ---
+    await tester.tap(find.text('Oat milk'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit add-on'), findsOneWidget);
+    await tester.enterText(field(1), '40');
+    await tester.tap(button('Save changes'));
+    await pumpUntilFound(tester, find.text('Oat milk saved.'));
+    expect(find.text('+₱40.00'), findsNWidgets(2)); // with Extra shot
+
+    // --- Delete Vanilla syrup. ---
+    await tester.tap(find.text('Vanilla syrup'));
+    await tester.pumpAndSettle();
+    await tester.tap(button('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('the 9 items offering it'), findsOneWidget);
+    await tester.tap(find.text('Delete add-on'));
+    await pumpUntilFound(tester, find.text('Vanilla syrup deleted.'));
+    expect(find.text('Vanilla syrup'), findsNothing);
+
+    // --- Ordering a latte shows the new prices. ---
+    await goTo(tester, 'Order');
+    await tester.tap(find.text('Café Latte'));
+    await tester.pumpAndSettle();
+    expect(find.text('Oat milk +₱40'), findsOneWidget);
+    expect(find.text('Vanilla syrup +₱25'), findsNothing);
+  });
+
+  testWidgets('An old "Add-ons" category moves to the add-on list', (
+    WidgetTester tester,
+  ) async {
+    // Like a tablet upgraded from version 2: add-ons sold as items.
+    await tester.runAsync(() async {
+      final old = await db.addCategory('Add-ons');
+      await db.addMenuItem(
+        MenuItem(
+          id: '',
+          name: 'Nata',
+          categoryId: old.id,
+          sizes: const [MenuSize(name: '', price: 1500)],
+        ),
+      );
+    });
+    await openApp(tester);
+    await unlockMenu(tester);
+
+    expect(find.textContaining('from an older version'), findsOneWidget);
+    await tester.tap(find.text('Move to add-ons'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move 1 item to the add-on list?'), findsOneWidget);
+    await tester.tap(find.widgetWithText(AppButton, 'Move to add-ons').last);
+    await pumpUntilFound(tester, find.textContaining('1 add-on moved.'));
+
+    // Now in the Add-ons list; the old category is gone.
+    expect(find.text('5 add-ons · drag to reorder'), findsOneWidget);
+    expect(find.text('Nata'), findsOneWidget);
+    expect(find.text('+₱15.00'), findsOneWidget);
+    expect(find.widgetWithText(CategoryListTile, 'Add-ons'), findsOneWidget);
+    expect(find.textContaining('from an older version'), findsNothing);
   });
 
   /// Adds 2 × Café Latte (₱140) + 1 × Ensaymada (₱65) = ₱345.00, then

@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/models/add_on.dart';
@@ -9,10 +8,12 @@ import 'package:pos_flutter/theme/app_radius.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/utils/peso_input_formatter.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/app_icon_button.dart';
 import 'package:pos_flutter/widgets/app_switch.dart';
 import 'package:pos_flutter/widgets/app_text_field.dart';
+import 'package:pos_flutter/widgets/edit_panel.dart';
 import 'package:pos_flutter/widgets/option_chip.dart';
 import 'package:pos_flutter/widgets/section_card.dart';
 
@@ -119,13 +120,6 @@ class _MenuItemEditorState extends State<MenuItemEditor> {
   bool _isSaving = false;
 
   bool get _isNew => widget.item == null;
-
-  /// Only lets a price field hold something like "140" or "140.50".
-  static final TextInputFormatter _priceFormatter =
-      TextInputFormatter.withFunction(
-        (oldValue, newValue) =>
-            pesoInputPattern.hasMatch(newValue.text) ? newValue : oldValue,
-      );
 
   /// Flutter note: `initState` runs once when the panel opens. The screen
   /// gives the panel a new `key` for every item, so opening another item
@@ -268,87 +262,33 @@ class _MenuItemEditorState extends State<MenuItemEditor> {
 
   @override
   Widget build(BuildContext context) {
-    // The Android keyboard covers the bottom of the screen (the app doesn't
-    // shrink for it), so lift the panel above it: the field being typed in
-    // and the Save button stay visible.
-    final keyboardHeight = MediaQuery.viewInsetsOf(context).bottom;
-
-    return Container(
-      width: AppSizes.editPanelWidth,
-      decoration: const BoxDecoration(
-        color: AppColors.panel,
-        border: Border(
-          left: BorderSide(
-            color: AppColors.border,
-            width: AppSizes.borderWidth,
-          ),
+    return EditPanel(
+      title: _isNew ? 'New item' : 'Edit item',
+      onClose: widget.onClose,
+      saveLabel: _isNew ? 'Add to menu' : 'Save changes',
+      onSave: _save,
+      isSaving: _isSaving,
+      onDelete: widget.onDelete,
+      children: [
+        AppTextField(
+          label: 'Item name',
+          controller: _name,
+          hintText: 'e.g. Café Latte',
+          errorText: _nameError,
+          autofocus: _isNew,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.next,
+          onChanged: (_) => _changed(),
         ),
-      ),
-      padding: EdgeInsets.only(bottom: keyboardHeight),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildHeader(),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.s24,
-                AppSpacing.s8,
-                AppSpacing.s24,
-                AppSpacing.s24,
-              ),
-              children: [
-                AppTextField(
-                  label: 'Item name',
-                  controller: _name,
-                  hintText: 'e.g. Café Latte',
-                  errorText: _nameError,
-                  autofocus: _isNew,
-                  textCapitalization: TextCapitalization.words,
-                  textInputAction: TextInputAction.next,
-                  onChanged: (_) => _changed(),
-                ),
-                const SizedBox(height: AppSpacing.s24),
-                _buildCategoryField(),
-                const SizedBox(height: AppSpacing.s24),
-                _buildSizes(),
-                const SizedBox(height: AppSpacing.s24),
-                _buildAddOns(),
-                const SizedBox(height: AppSpacing.s24),
-                _buildAvailable(),
-              ],
-            ),
-          ),
-          _buildActions(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeader() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.s24,
-        AppSpacing.s24,
-        AppSpacing.s16,
-        AppSpacing.s16,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              _isNew ? 'New item' : 'Edit item',
-              style: AppTextStyles.title,
-            ),
-          ),
-          AppIconButton(
-            icon: Icons.close,
-            variant: AppIconButtonVariant.outlined,
-            semanticLabel: 'Close',
-            onPressed: widget.onClose,
-          ),
-        ],
-      ),
+        const SizedBox(height: AppSpacing.s24),
+        _buildCategoryField(),
+        const SizedBox(height: AppSpacing.s24),
+        _buildSizes(),
+        const SizedBox(height: AppSpacing.s24),
+        _buildAddOns(),
+        const SizedBox(height: AppSpacing.s24),
+        _buildAvailable(),
+      ],
     );
   }
 
@@ -421,7 +361,7 @@ class _MenuItemEditorState extends State<MenuItemEditor> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
-                  inputFormatters: [_priceFormatter],
+                  inputFormatters: [pesoInputFormatter],
                   onChanged: (_) => _changed(),
                 ),
               ),
@@ -518,40 +458,6 @@ class _MenuItemEditorState extends State<MenuItemEditor> {
                     _changed();
                   }
                 : widget.onAvailableChanged,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildActions() {
-    final onDelete = widget.onDelete;
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.s24),
-      decoration: const BoxDecoration(
-        border: Border(
-          top: BorderSide(color: AppColors.border, width: AppSizes.borderWidth),
-        ),
-      ),
-      child: Row(
-        children: [
-          if (onDelete != null) ...[
-            AppButton(
-              label: 'Delete',
-              variant: AppButtonVariant.danger,
-              size: AppButtonSize.large,
-              onPressed: _isSaving ? null : onDelete,
-            ),
-            const SizedBox(width: AppSpacing.s12),
-          ],
-          Expanded(
-            child: AppButton(
-              label: _isSaving
-                  ? 'Saving…'
-                  : (_isNew ? 'Add to menu' : 'Save changes'),
-              size: AppButtonSize.large,
-              onPressed: _isSaving ? null : _save,
-            ),
           ),
         ],
       ),

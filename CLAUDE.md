@@ -57,14 +57,15 @@ lib/
    - All tokens in lib/theme/ (colors, typography, spacing, radius, elevation, motion); Inter bundled offline
    - Reusable components in lib/widgets/ (AppButton, AppIconButton, AppTextField, SegmentedControl, ...)
    - App shell with navigation rail; restyled order screen, payment dialog and order complete screen (receipt preview shown inline)
+6. Menu management ✅
+   - Add, edit, delete and reorder items and categories (a category can only be deleted when empty)
+   - Sizes (e.g. Regular/Large, each with its own price) and a shared add-on list (e.g. extra pearls, +₱15); size and add-on picker on the order screen
+   - "Sold out" toggle: the item stays on the order screen, greyed out, and can't be added
+   - Owner PIN (hashed, with lockout) guards Menu, Reports and Settings; owner mode locks on Lock or when the app goes to the background
+   - Old "Add-ons" items from upgraded tablets can be moved to the add-on list
 
 ### Next
-6. Menu management ← current phase
-   - Add, edit, delete and reorder items and categories
-   - Variants (e.g. Regular/Large, each with its own price) and add-ons (e.g. extra pearls, +₱15)
-   - "Sold out" toggle that hides an item without deleting it
-   - Owner PIN required
-7. Receipt printing
+7. Receipt printing ← current phase
    - Bluetooth and USB ESC/POS printers (58mm) using unified_esc_pos_printer
    - Printer setup screen: scan, pair, test print, remember the printer
    - Print and reprint receipts; optional cash drawer kick

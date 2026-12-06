@@ -493,15 +493,21 @@ class DatabaseService {
   }
 
   /// Saves a new order for the menu: [itemIds] is every item, in the order
-  /// they should appear. All are updated together in one transaction, so
-  /// the order is never left half-changed.
+  /// they should appear.
   Future<void> reorderMenuItems(List<String> itemIds) async {
+    await _saveOrder('menu_items', itemIds);
+    _menuChanged();
+  }
+
+  /// Sets `sort_order` 0, 1, 2... on the rows of [table] in the order of
+  /// [ids], in one transaction, so the order is never left half-changed.
+  Future<void> _saveOrder(String table, List<String> ids) async {
     final db = await _db;
     await db.transaction((txn) async {
       final batch = txn.batch();
-      for (final (i, id) in itemIds.indexed) {
+      for (final (i, id) in ids.indexed) {
         batch.update(
-          'menu_items',
+          table,
           {'sort_order': i},
           where: 'id = ?',
           whereArgs: [id],
@@ -509,7 +515,18 @@ class DatabaseService {
       }
       await batch.commit(noResult: true);
     });
-    _menuChanged();
+  }
+
+  /// The `sort_order` for a new row at the end of [table].
+  ///
+  /// Dart note: `firstIntValue` reads the single number a query returns.
+  /// `DatabaseExecutor` is either the database or a transaction, so this
+  /// works inside both.
+  static Future<int> _nextSortOrder(DatabaseExecutor db, String table) async {
+    final last = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT MAX(sort_order) FROM $table'),
+    );
+    return (last ?? -1) + 1;
   }
 
   /// Adds a new item at the end of the menu and returns it with its new id.
@@ -522,13 +539,9 @@ class DatabaseService {
     final db = await _db;
     final saved = item.copyWith(id: _newId('item'));
     await db.transaction((txn) async {
-      // The next free position: one after the last item.
-      // Dart note: `firstIntValue` reads the single number a query returns.
-      final last = Sqflite.firstIntValue(
-        await txn.rawQuery('SELECT MAX(sort_order) FROM menu_items'),
-      );
+      final sortOrder = await _nextSortOrder(txn, 'menu_items');
       final batch = txn.batch();
-      batch.insert('menu_items', saved.toMap(sortOrder: (last ?? -1) + 1));
+      batch.insert('menu_items', saved.toMap(sortOrder: sortOrder));
       _insertItemOptions(batch, saved);
       await batch.commit(noResult: true);
     });
@@ -582,6 +595,167 @@ class DatabaseService {
     await db.delete('menu_items', where: 'id = ?', whereArgs: [itemId]);
     _menuChanged();
   }
+
+  // ---------- Categories ----------
+
+  /// Adds a category at the end of the list and returns it.
+  Future<MenuCategory> addCategory(String name) async {
+    final db = await _db;
+    final category = MenuCategory(id: _newId('cat'), name: name);
+    await db.transaction((txn) async {
+      final sortOrder = await _nextSortOrder(txn, 'categories');
+      await txn.insert('categories', category.toMap(sortOrder: sortOrder));
+    });
+    _menuChanged();
+    return category;
+  }
+
+  /// Renames a category. Its items stay in it (they link to the id, not
+  /// the name).
+  Future<void> renameCategory(String categoryId, String name) async {
+    final db = await _db;
+    final changed = await db.update(
+      'categories',
+      {'name': name},
+      where: 'id = ?',
+      whereArgs: [categoryId],
+    );
+    if (changed == 0) {
+      throw StateError('No category with id "$categoryId"');
+    }
+    _menuChanged();
+  }
+
+  /// Deletes an empty category. A category that still has items is
+  /// refused, so items are never deleted (or left without a category) by
+  /// accident: the owner moves or deletes them first.
+  Future<void> deleteCategory(String categoryId) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      final itemCount = Sqflite.firstIntValue(
+        await txn.rawQuery(
+          'SELECT COUNT(*) FROM menu_items WHERE category_id = ?',
+          [categoryId],
+        ),
+      );
+      if (itemCount != 0) {
+        throw StateError('Category "$categoryId" still has $itemCount items');
+      }
+      await txn.delete('categories', where: 'id = ?', whereArgs: [categoryId]);
+    });
+    _menuChanged();
+  }
+
+  /// Saves a new order for the category tabs: [categoryIds] is every
+  /// category, in order.
+  Future<void> reorderCategories(List<String> categoryIds) async {
+    await _saveOrder('categories', categoryIds);
+    _menuChanged();
+  }
+
+  // ---------- Add-ons ----------
+
+  /// Adds an add-on at the end of the shared list and returns it with its
+  /// new id. The id of [addOn] is ignored (pass '').
+  Future<AddOn> addAddOn(AddOn addOn) async {
+    _checkAddOnPrice(addOn);
+    final db = await _db;
+    final saved = AddOn(
+      id: _newId('addon'),
+      name: addOn.name,
+      price: addOn.price,
+    );
+    await db.transaction((txn) async {
+      final sortOrder = await _nextSortOrder(txn, 'add_ons');
+      await txn.insert('add_ons', saved.toMap(sortOrder: sortOrder));
+    });
+    _menuChanged();
+    return saved;
+  }
+
+  /// Saves a new name or price. Items that offer it keep offering it; past
+  /// sales keep the name and price they were sold with.
+  Future<void> updateAddOn(AddOn addOn) async {
+    _checkAddOnPrice(addOn);
+    final db = await _db;
+    final changed = await db.update(
+      'add_ons',
+      {'name': addOn.name, 'price': addOn.price},
+      where: 'id = ?',
+      whereArgs: [addOn.id],
+    );
+    if (changed == 0) {
+      throw StateError('No add-on with id "${addOn.id}"');
+    }
+    _menuChanged();
+  }
+
+  /// Removes an add-on. Items stop offering it (their links are deleted
+  /// with it, ON DELETE CASCADE); past sales keep their copy.
+  Future<void> deleteAddOn(String addOnId) async {
+    final db = await _db;
+    await db.delete('add_ons', where: 'id = ?', whereArgs: [addOnId]);
+    _menuChanged();
+  }
+
+  /// Saves a new order for the add-on list.
+  Future<void> reorderAddOns(List<String> addOnIds) async {
+    await _saveOrder('add_ons', addOnIds);
+    _menuChanged();
+  }
+
+  /// Moves every item of a category into the add-on list, then deletes
+  /// the (now empty) category. Returns the new add-ons.
+  ///
+  /// For tablets upgraded from version 2, where add-ons were ordinary
+  /// items in an "Add-ons" category: "Oat Milk ₱35" becomes the add-on
+  /// "Oat Milk +₱35". Each item's first size gives the price. No item
+  /// offers the new add-ons yet; the owner picks them in each item's
+  /// panel. Past sales are not touched (they keep their own copies).
+  ///
+  /// All in one transaction: if anything fails, nothing changes.
+  Future<List<AddOn>> moveCategoryToAddOns(String categoryId) async {
+    final db = await _db;
+    final created = <AddOn>[];
+    await db.transaction((txn) async {
+      final items = await txn.query(
+        'menu_items',
+        where: 'category_id = ?',
+        whereArgs: [categoryId],
+        orderBy: 'sort_order, name',
+      );
+      var sortOrder = await _nextSortOrder(txn, 'add_ons');
+      for (final row in items) {
+        final itemId = row['id'] as String;
+        final sizes = await txn.query(
+          'menu_item_sizes',
+          where: 'menu_item_id = ?',
+          whereArgs: [itemId],
+          orderBy: 'sort_order, id',
+          limit: 1,
+        );
+        final addOn = AddOn(
+          id: _newId('addon'),
+          name: row['name'] as String,
+          price: sizes.isEmpty ? 0 : sizes.first['price'] as int,
+        );
+        await txn.insert('add_ons', addOn.toMap(sortOrder: sortOrder++));
+        await txn.delete('menu_items', where: 'id = ?', whereArgs: [itemId]);
+        created.add(addOn);
+      }
+      await txn.delete('categories', where: 'id = ?', whereArgs: [categoryId]);
+    });
+    _menuChanged();
+    return created;
+  }
+
+  void _checkAddOnPrice(AddOn addOn) {
+    if (addOn.price < 0) {
+      throw ArgumentError('"${addOn.name}" has a negative price');
+    }
+  }
+
+  // ---------- Helpers ----------
 
   /// Every item needs at least one size, and prices can't be negative.
   /// The edit panel checks this too; this is the last line of defence.

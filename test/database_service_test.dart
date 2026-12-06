@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:pos_flutter/models/add_on.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
@@ -457,6 +458,123 @@ void main() {
         await raw.close();
       },
     );
+  });
+
+  group('categories', () {
+    test('add, rename, reorder; the order screen tabs follow', () async {
+      final db = openDb();
+      await db.getMenu();
+      var changes = 0;
+      db.menuRevision.addListener(() => changes++);
+
+      final tea = await db.addCategory('Milk Tea');
+      expect(tea.id, matches(RegExp(r'^cat-[0-9a-f]{16}$')));
+      await db.renameCategory(tea.id, 'Milk Teas');
+      await db.reorderCategories([tea.id, 'coffee', 'non-coffee', 'pastries']);
+      expect(changes, 3);
+      await db.close();
+
+      final again = openDb();
+      final menu = await again.getMenu();
+      expect(menu.categories.map((c) => c.name), [
+        'Milk Teas',
+        'Coffee',
+        'Non-Coffee',
+        'Pastries',
+      ]);
+      // Items keep their category.
+      expect(menu.categoryName(menu.items.first.categoryId), 'Coffee');
+      await expectLater(again.renameCategory('nope', 'X'), throwsStateError);
+      await again.close();
+    });
+
+    test('only an empty category can be deleted', () async {
+      final db = openDb();
+      await db.getMenu();
+      await expectLater(db.deleteCategory('pastries'), throwsStateError);
+      expect((await db.getMenu()).categories.length, 3);
+
+      final empty = await db.addCategory('Seasonal');
+      await db.deleteCategory(empty.id);
+      final menu = await db.getMenu();
+      expect(menu.categories.map((c) => c.name), [
+        'Coffee',
+        'Non-Coffee',
+        'Pastries',
+      ]);
+      await db.close();
+    });
+  });
+
+  group('add-ons', () {
+    test(
+      'add, edit, reorder and delete; items stop offering a deleted one',
+      () async {
+        final db = openDb();
+        await db.getMenu();
+
+        final pearls = await db.addAddOn(
+          const AddOn(id: '', name: 'Pearls', price: 1500),
+        );
+        expect(pearls.id, matches(RegExp(r'^addon-[0-9a-f]{16}$')));
+        await db.updateAddOn(
+          const AddOn(id: 'addon-oat', name: 'Oat milk (Oatside)', price: 4000),
+        );
+        await db.reorderAddOns([
+          pearls.id,
+          'addon-shot',
+          'addon-oat',
+          'addon-vanilla',
+          'addon-warmed',
+        ]);
+        var menu = await db.getMenu();
+        expect(menu.addOns.map((a) => (a.name, a.price)), [
+          ('Pearls', 1500),
+          ('Extra shot', 4000),
+          ('Oat milk (Oatside)', 4000),
+          ('Vanilla syrup', 2500),
+          ('Warmed', 0),
+        ]);
+        // The Americano still offers the renamed oat milk.
+        expect(menu.items.first.addOnIds, contains('addon-oat'));
+
+        await db.deleteAddOn('addon-oat');
+        menu = await db.getMenu();
+        expect(menu.addOns.any((a) => a.id == 'addon-oat'), isFalse);
+        expect(menu.items.first.addOnIds, ['addon-shot', 'addon-vanilla']);
+
+        await expectLater(
+          db.addAddOn(const AddOn(id: '', name: 'Bad', price: -1)),
+          throwsArgumentError,
+        );
+        await db.close();
+      },
+    );
+
+    test('an old "Add-ons" category from version 2 moves to the add-on '
+        'list; old sales stay', () async {
+      await createVersion2Database(dbPath);
+      final db = openDb();
+      final before = await db.getMenu();
+      final oldCategory = before.categories.firstWhere(
+        (c) => c.name == 'Add-ons',
+      );
+
+      final created = await db.moveCategoryToAddOns(oldCategory.id);
+      expect(created.map((a) => (a.name, a.price)), [
+        ('Extra Shot', 3000),
+        ('Oat Milk', 3500),
+      ]);
+
+      final menu = await db.getMenu();
+      expect(menu.categories.map((c) => c.name), ['Coffee', 'Pastries']);
+      expect(menu.items.map((i) => i.name), ['Kapeng Barako', 'Pandesal']);
+      expect(menu.addOns.map((a) => a.name), ['Extra Shot', 'Oat Milk']);
+      expect(menu.addOns.map((a) => a.id), created.map((a) => a.id));
+      // The sale of an Oat Milk "item" is still there.
+      expect((await db.getSale(2))!.items.single.name, 'Oat Milk');
+      await db.close();
+    });
   });
 
   test(

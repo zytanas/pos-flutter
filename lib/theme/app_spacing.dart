@@ -81,6 +81,9 @@ class AppSizes {
   /// Messages that pop up at the bottom ("Café Latte saved.").
   static const double snackBarWidth = 400;
 
+  /// The Add / Edit category dialog.
+  static const double categoryDialogWidth = 440;
+
   /// The Edit item panel on the right of Menu management.
   static const double editPanelWidth = 400;
 
