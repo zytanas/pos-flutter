@@ -28,6 +28,9 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // When the Android keyboard opens (search field), let it cover the
+      // bottom of the screen instead of squeezing the whole layout.
+      resizeToAvoidBottomInset: false,
       backgroundColor: AppColors.background,
       body: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,

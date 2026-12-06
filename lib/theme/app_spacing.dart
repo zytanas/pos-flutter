@@ -19,18 +19,12 @@ class AppSpacing {
   // LEGACY names, used by screens built before phase 5. Deleted once
   // steps 3–5 rebuild those screens. Don't use them in new code.
   // ===================================================================
-  static const double xs = s4;
   static const double sm = s8;
   static const double md = s16;
   static const double lg = s24;
   static const double xl = s32;
   static const double minTapTarget = 56;
   static const double chargeButtonHeight = AppSizes.buttonLarge;
-  static const double radius = 12;
-  static const double paymentDialogMaxWidth = 1180;
-  static const double cashDisplayHeight = 100;
-  static const double cashKeypadHeight = 312;
-  static const double quickCashColumnWidth = 150;
   static const double receiptPaperPadding = 20;
   static const double newOrderButtonWidth = 360;
   static const double viewReceiptButtonWidth = 300;
@@ -79,6 +73,15 @@ class AppSizes {
 
   /// The quantity number between − and + on a cart item.
   static const double cartQuantityWidth = 36;
+
+  /// Payment dialog (Payment.png): 1000×680, with the 400px order summary
+  /// on the left. It shrinks if the Android keyboard needs the room.
+  static const double paymentDialogWidth = 1000;
+  static const double paymentDialogHeight = 680;
+  static const double paymentSummaryWidth = 400;
+
+  /// "Cash received" and "Change" boxes in the payment dialog.
+  static const double cashDisplayHeight = 80;
 
   /// Icons inside buttons and inputs.
   static const double icon = 20;

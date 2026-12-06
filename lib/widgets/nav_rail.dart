@@ -53,34 +53,52 @@ class AppNavRail extends StatelessWidget {
           ),
         ),
       ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.s8,
-        vertical: AppSpacing.s16,
-      ),
-      child: Column(
-        children: [
-          const _AppIcon(),
-          const SizedBox(height: AppSpacing.s16),
-          for (final destination in AppDestination.values) ...[
-            _NavItem(
-              label: destination.label,
-              icon: destination.icon,
-              isActive: destination == selected,
-              onTap: () => onSelected(destination),
-            ),
-            const SizedBox(height: AppSpacing.s8),
-          ],
-          // Spacer takes all the leftover height, pushing Lock to the
-          // bottom (like `margin-top: auto` in a CSS flex column).
-          const Spacer(),
-          _NavItem(
-            label: 'Lock',
-            icon: Icons.lock_outline,
-            isActive: false,
-            onTap: onLock,
+      // Normally the rail is taller than its items, and Lock sits at the
+      // bottom. If the screen is ever too short, it scrolls instead of
+      // overflowing. Flutter note: LayoutBuilder tells us how much height
+      // we have; the ConstrainedBox makes the scrolled content at least that
+      // tall, and IntrinsicHeight lets the Spacer work inside a scroll view.
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.s8,
+            vertical: AppSpacing.s16,
           ),
-        ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: constraints.maxHeight - AppSpacing.s16 * 2,
+            ),
+            child: IntrinsicHeight(child: _buildItems()),
+          ),
+        ),
       ),
+    );
+  }
+
+  Widget _buildItems() {
+    return Column(
+      children: [
+        const _AppIcon(),
+        const SizedBox(height: AppSpacing.s16),
+        for (final destination in AppDestination.values) ...[
+          _NavItem(
+            label: destination.label,
+            icon: destination.icon,
+            isActive: destination == selected,
+            onTap: () => onSelected(destination),
+          ),
+          const SizedBox(height: AppSpacing.s8),
+        ],
+        // Spacer takes all the leftover height, pushing Lock to the
+        // bottom (like `margin-top: auto` in a CSS flex column).
+        const Spacer(),
+        _NavItem(
+          label: 'Lock',
+          icon: Icons.lock_outline,
+          isActive: false,
+          onTap: onLock,
+        ),
+      ],
     );
   }
 }

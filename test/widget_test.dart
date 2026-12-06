@@ -8,6 +8,8 @@ import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/widgets/app_button.dart';
+import 'package:pos_flutter/widgets/app_text_field.dart';
 import 'package:pos_flutter/widgets/category_tab.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
 import 'package:pos_flutter/widgets/receipt_paper.dart';
@@ -230,16 +232,17 @@ void main() {
     matching: find.text(text),
   );
 
-  /// The dialog's Confirm button. Its label includes the amount
-  /// ("Confirm ₱345.00"), so find the text starting with "Confirm", then the
-  /// button around it.
-  Finder confirmButton() => find.ancestor(
-    of: find.textContaining(RegExp(r'^Confirm')),
-    matching: find.byType(FilledButton),
-  );
+  /// The dialog's "Confirm payment" button.
+  Finder confirmButton() => find.widgetWithText(AppButton, 'Confirm payment');
 
   bool isConfirmEnabled(WidgetTester tester) =>
-      tester.widget<FilledButton>(confirmButton()).onPressed != null;
+      tester.widget<AppButton>(confirmButton()).onPressed != null;
+
+  /// The text box of the labelled field [label] in the payment dialog.
+  Finder field(String label) => find.descendant(
+    of: find.widgetWithText(AppTextField, label),
+    matching: find.byType(TextField),
+  );
 
   /// Taps keys on the payment dialog's number keypad, in order.
   /// "⌫" is backspace, "Clear" is a long-press on backspace; anything else
@@ -366,8 +369,8 @@ void main() {
     expect(isConfirmEnabled(tester), isFalse);
 
     // ₱100 and ₱200 can't pay ₱345, so they're disabled.
-    final button100 = find.widgetWithText(OutlinedButton, '₱100');
-    expect(tester.widget<OutlinedButton>(button100).onPressed, isNull);
+    final button100 = find.widgetWithText(AppButton, '₱100');
+    expect(tester.widget<AppButton>(button100).onPressed, isNull);
 
     // Typing too little on the keypad shows how much is missing.
     await tapKeys(tester, ['3', '00']);
@@ -411,7 +414,7 @@ void main() {
     await addOrderAndCharge(tester);
 
     // Turn on the discount: 20% of ₱345.00 = ₱69.00 → ₱276.00 due.
-    await tester.tap(find.text('Senior Citizen / PWD'));
+    await tester.tap(find.text('Senior / PWD discount'));
     await tester.pump();
     expect(inDialog('−₱69.00'), findsOneWidget);
     expect(inDialog('₱276.00'), findsOneWidget);
@@ -426,15 +429,15 @@ void main() {
     expect(isConfirmEnabled(tester), isFalse);
 
     await tester.enterText(
-      find.widgetWithText(TextField, 'Customer name'),
+      field('Customer name'),
       '  Lola Remedios ',
     );
     await tester.enterText(
-      find.widgetWithText(TextField, 'Senior Citizen ID number'),
+      field('Senior Citizen ID number'),
       'SC-12345',
     );
     await tester.enterText(
-      find.widgetWithText(TextField, 'GCash reference no. (optional)'),
+      field('GCash reference no. (optional)'),
       '1029384756',
     );
     await tester.pump();

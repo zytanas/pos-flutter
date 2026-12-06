@@ -87,6 +87,17 @@ class AppTextStyles {
   /// What the cashier types into text fields: item size, body weight.
   static final TextStyle input = item.copyWith(fontWeight: FontWeight.w500);
 
+  /// The amounts in the payment dialog's "Cash received" and "Change"
+  /// boxes. Matched to Payment.png; color is set where it's used.
+  static const TextStyle cashAmount = TextStyle(
+    fontFamily: fontFamily,
+    fontSize: 32,
+    fontWeight: FontWeight.w700,
+    height: 1.15,
+    color: AppColors.ink,
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
   /// The cart's Total amount: between title and display, matched to
   /// Order screen.png so it's the strongest number in the cart.
   static const TextStyle totalAmount = TextStyle(
@@ -126,46 +137,12 @@ class AppTextStyles {
   );
 
   // ===================================================================
-  // LEGACY styles, used by screens built before phase 5. They are deleted
-  // once steps 3–5 rebuild those screens. Don't use them in new code.
+  // LEGACY styles, used only by the order-complete screen until step 5
+  // rebuilds it. Don't use them in new code.
   // ===================================================================
   static const TextStyle chargeButton = heading;
   static const TextStyle dialogTitle = title;
-  static const TextStyle sectionLabel = label;
-  static const TextStyle amountLine = item;
-  static const TextStyle totalDueLabel = heading;
-  static const TextStyle totalDue = display;
-  static const TextStyle cashInput = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 32,
-    fontWeight: FontWeight.w700,
-    color: AppColors.ink,
-  );
-  static const TextStyle cashPlaceholder = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 32,
-    fontWeight: FontWeight.w700,
-    color: AppColors.borderStrong,
-  );
-  static const TextStyle changeAmount = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 32,
-    fontWeight: FontWeight.w700,
-    color: AppColors.success,
-  );
-  static const TextStyle shortAmount = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 32,
-    fontWeight: FontWeight.w700,
-    color: AppColors.danger,
-  );
   static const TextStyle button = item;
-  static const TextStyle hint = TextStyle(
-    fontFamily: fontFamily,
-    fontSize: 14,
-    fontWeight: FontWeight.w500,
-    color: AppColors.danger,
-  );
   static const TextStyle completeTitle = title;
   static const TextStyle completeChange = TextStyle(
     fontFamily: fontFamily,

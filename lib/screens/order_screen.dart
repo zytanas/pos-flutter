@@ -270,6 +270,9 @@ class _OrderScreenState extends State<OrderScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // When the Android keyboard opens (search field), let it cover the
+      // bottom of the screen instead of squeezing the whole layout.
+      resizeToAvoidBottomInset: false,
       // The menu area is white so the grey tiles stand out (Order screen.png).
       backgroundColor: AppColors.surface,
       // SafeArea keeps content away from the status bar and camera cutout.

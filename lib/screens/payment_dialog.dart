@@ -6,11 +6,17 @@ import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
+import 'package:pos_flutter/theme/app_radius.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/checkout_math.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/widgets/app_button.dart';
+import 'package:pos_flutter/widgets/app_switch.dart';
+import 'package:pos_flutter/widgets/app_text_field.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
+import 'package:pos_flutter/widgets/section_card.dart';
+import 'package:pos_flutter/widgets/segmented_control.dart';
 
 /// Quick bill buttons next to the keypad, in centavos (₱100, ₱200, ...).
 const List<int> _quickCashAmounts = [10000, 20000, 50000, 100000];
@@ -277,46 +283,25 @@ class _PaymentDialogState extends State<PaymentDialog> {
     return PopScope(
       canPop: !_isSaving,
       child: Dialog(
-        insetPadding: const EdgeInsets.all(AppSpacing.lg),
+        insetPadding: const EdgeInsets.all(AppSpacing.s24),
+        // Clip so the grey summary panel follows the dialog's round corners.
+        clipBehavior: Clip.antiAlias,
         child: ConstrainedBox(
+          // At most 1000×680. If the Android keyboard opens (for the name,
+          // ID or GCash fields), the dialog gets shorter and its content
+          // scrolls instead of overflowing.
           constraints: const BoxConstraints(
-            maxWidth: AppSpacing.paymentDialogMaxWidth,
+            maxWidth: AppSizes.paymentDialogWidth,
+            maxHeight: AppSizes.paymentDialogHeight,
           ),
-          child: Column(
-            // `min` makes the dialog only as tall as its content.
-            mainAxisSize: MainAxisSize.min,
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(
-                  AppSpacing.lg,
-                  AppSpacing.lg,
-                  AppSpacing.lg,
-                  AppSpacing.md,
-                ),
-                child: Text('Payment', style: AppTextStyles.dialogTitle),
+              SizedBox(
+                width: AppSizes.paymentSummaryWidth,
+                child: _buildSummaryPanel(),
               ),
-              const Divider(height: 1),
-              // Flexible + scroll view: if the Android keyboard (for the
-              // discount name/ID fields) leaves too little room, the middle
-              // part scrolls instead of overflowing.
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Left 4/11 for the totals, right 7/11 for payment
-                      // (it holds the keypad, so it needs more room).
-                      Expanded(flex: 4, child: _buildLeftColumn()),
-                      const SizedBox(width: AppSpacing.xl),
-                      Expanded(flex: 7, child: _buildRightColumn()),
-                    ],
-                  ),
-                ),
-              ),
-              const Divider(height: 1),
-              _buildActions(),
+              Expanded(child: _buildPaymentPanel()),
             ],
           ),
         ),
@@ -324,82 +309,81 @@ class _PaymentDialogState extends State<PaymentDialog> {
     );
   }
 
-  /// Totals and the Senior Citizen / PWD discount.
-  Widget _buildLeftColumn() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildTotalsBox(),
-        const SizedBox(height: AppSpacing.lg),
-        const Text('DISCOUNT', style: AppTextStyles.sectionLabel),
-        const SizedBox(height: AppSpacing.xs),
-        SwitchListTile(
-          value: _discountOn,
-          onChanged: (value) => setState(() => _discountOn = value),
-          contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'Senior Citizen / PWD',
-            style: AppTextStyles.amountLine,
-          ),
-          subtitle: const Text(
-            '$seniorPwdDiscountPercent% off',
-            style: AppTextStyles.body,
+  // ---------- Left: order summary and discount ----------
+
+  Widget _buildSummaryPanel() {
+    final itemCount = widget.cartItems.fold(
+      0,
+      (sum, cartItem) => sum + cartItem.quantity,
+    );
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.panel,
+        border: Border(
+          right: BorderSide(
+            color: AppColors.border,
+            width: AppSizes.borderWidth,
           ),
         ),
-        // Dart note: `if` inside a list adds the items only when true, like
-        // `v-if` in a Vue template. `...[a, b]` adds several at once.
-        if (_discountOn) ...[
-          const SizedBox(height: AppSpacing.sm),
-          _buildSegmented<DiscountType>(
-            values: DiscountType.values,
-            selected: _discountType,
-            labelOf: (type) => type.label,
-            onSelected: (type) => setState(() => _discountType = type),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          _buildTextField(
-            controller: _discountNameController,
-            label: 'Customer name',
-            capitalization: TextCapitalization.words,
-          ),
-          const SizedBox(height: AppSpacing.md),
-          _buildTextField(
-            controller: _discountIdController,
-            label: '${_discountType.label} ID number',
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildTotalsBox() {
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(AppSpacing.radius),
       ),
+      padding: const EdgeInsets.all(AppSpacing.s24),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _buildAmountRow('Subtotal', formatPeso(_subtotal)),
-          if (_discountOn) ...[
-            const SizedBox(height: AppSpacing.xs),
-            _buildAmountRow(
-              'Discount ($seniorPwdDiscountPercent%)',
-              '−${formatPeso(_discountAmount)}',
-            ),
-          ],
-          const Divider(height: AppSpacing.lg),
-          // The label sits above the amount (not beside it), so the big
-          // number gets the full width of the column.
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text('Total due', style: AppTextStyles.totalDueLabel),
+          const Text('Payment', style: AppTextStyles.title),
+          // Dine in / Takeout comes in phase 12; every order is Dine in
+          // until then.
+          Text(
+            '$itemCount ${itemCount == 1 ? 'item' : 'items'} · Dine in',
+            style: AppTextStyles.body.copyWith(color: AppColors.muted),
           ),
+          const SizedBox(height: AppSpacing.s16),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final cartItem in widget.cartItems) ...[
+                    _buildAmountRow(
+                      '${cartItem.quantity}× ${cartItem.menuItem.name}',
+                      formatPeso(cartItem.lineTotal),
+                      labelStyle: AppTextStyles.body,
+                      amountStyle: AppTextStyles.body,
+                    ),
+                    const SizedBox(height: AppSpacing.s8),
+                  ],
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: AppSpacing.s8),
+                    child: Divider(),
+                  ),
+                  _buildAmountRow('Subtotal', formatPeso(_subtotal)),
+                  // Dart note: `if` inside a list adds the items only when
+                  // true, like `v-if` in a Vue template. `...[a, b]` adds
+                  // several at once.
+                  if (_discountOn) ...[
+                    const SizedBox(height: AppSpacing.s8),
+                    _buildAmountRow(
+                      '${_discountType.label} discount '
+                          '($seniorPwdDiscountPercent%)',
+                      '−${formatPeso(_discountAmount)}',
+                      amountStyle: AppTextStyles.item.copyWith(
+                        color: AppColors.success,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.s16),
+                  _buildDiscountCard(),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.s16),
+          const Text('Total due', style: AppTextStyles.label),
           Align(
-            alignment: Alignment.centerRight,
+            alignment: Alignment.centerLeft,
             child: _fitWidth(
-              Text(formatPeso(_totalDue), style: AppTextStyles.totalDue),
+              Text(formatPeso(_totalDue), style: AppTextStyles.display.tabular),
             ),
           ),
         ],
@@ -407,45 +391,142 @@ class _PaymentDialogState extends State<PaymentDialog> {
     );
   }
 
-  Widget _buildAmountRow(String label, String amount) {
+  /// A label on the left and an amount on the right. Labels are grey
+  /// unless a style is given; amounts are ink and semibold.
+  Widget _buildAmountRow(
+    String label,
+    String amount, {
+    TextStyle? labelStyle,
+    TextStyle? amountStyle,
+  }) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Expanded: the label takes the space the amount doesn't need, and
         // wraps onto a second line if it's too long, instead of overflowing.
-        Expanded(child: Text(label, style: AppTextStyles.amountLine)),
-        Text(amount, style: AppTextStyles.amountLine),
-      ],
-    );
-  }
-
-  /// Payment method, then the cash or GCash details.
-  Widget _buildRightColumn() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text('PAYMENT METHOD', style: AppTextStyles.sectionLabel),
-        const SizedBox(height: AppSpacing.sm),
-        _buildSegmented<PaymentMethod>(
-          values: PaymentMethod.values,
-          selected: _method,
-          labelOf: (method) => method.label,
-          onSelected: (method) => setState(() => _method = method),
+        Expanded(
+          child: Text(
+            label,
+            style:
+                labelStyle ??
+                AppTextStyles.body.copyWith(color: AppColors.text2),
+          ),
         ),
-        const SizedBox(height: AppSpacing.md),
-        if (_method == PaymentMethod.cash)
-          ..._buildCashSection()
-        else
-          ..._buildGcashSection(),
+        const SizedBox(width: AppSpacing.s8),
+        Text(amount, style: (amountStyle ?? AppTextStyles.item).tabular),
       ],
     );
   }
 
-  /// Cash received and change side by side, then the keypad with the quick
-  /// bill buttons to its right:
+  /// White card: "Senior / PWD discount" switch, and when it's on, the
+  /// Senior Citizen / PWD choice plus the customer's name and ID.
+  Widget _buildDiscountCard() {
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The whole row toggles the switch, not just the small switch,
+          // so it's an easy target.
+          InkWell(
+            onTap: () => setState(() => _discountOn = !_discountOn),
+            borderRadius: AppRadius.input,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Senior / PWD discount',
+                        style: AppTextStyles.item,
+                      ),
+                      if (!_discountOn)
+                        const Text(
+                          '$seniorPwdDiscountPercent% off · needs name and ID',
+                          style: AppTextStyles.caption,
+                        ),
+                    ],
+                  ),
+                ),
+                AppSwitch(
+                  value: _discountOn,
+                  semanticLabel: 'Senior / PWD discount',
+                  onChanged: (value) => setState(() => _discountOn = value),
+                ),
+              ],
+            ),
+          ),
+          if (_discountOn) ...[
+            const SizedBox(height: AppSpacing.s12),
+            SegmentedControl<DiscountType>(
+              segments: [
+                for (final type in DiscountType.values)
+                  Segment(value: type, label: type.label),
+              ],
+              selected: _discountType,
+              onChanged: (type) => setState(() => _discountType = type),
+            ),
+            const SizedBox(height: AppSpacing.s16),
+            AppTextField(
+              label: 'Customer name',
+              controller: _discountNameController,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              onChanged: (_) => _refresh(),
+            ),
+            const SizedBox(height: AppSpacing.s12),
+            AppTextField(
+              label: '${_discountType.label} ID number',
+              controller: _discountIdController,
+              onChanged: (_) => _refresh(),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ---------- Right: payment method, cash/GCash, buttons ----------
+
+  Widget _buildPaymentPanel() {
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.s24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SegmentedControl<PaymentMethod>(
+            height: AppSizes.button,
+            segments: [
+              for (final method in PaymentMethod.values)
+                Segment(value: method, label: method.label),
+            ],
+            selected: _method,
+            onChanged: (method) => setState(() => _method = method),
+          ),
+          const SizedBox(height: AppSpacing.s16),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _method == PaymentMethod.cash
+                    ? _buildCashSection()
+                    : _buildGcashSection(),
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.s16),
+          _buildActions(),
+        ],
+      ),
+    );
+  }
+
+  /// Cash received and change side by side, the quick bill buttons, then
+  /// the keypad:
   ///
-  ///   [ Cash received  ₱500.00 ] [ Change  ₱155.00 ]
-  ///   [        keypad          ] [Exact]
-  ///   [                        ] [₱100] ... [₱1000]
+  ///   [ Cash received  ₱1,000.00 ] [ Change  ₱500.00 ]
+  ///   [Exact] [₱100] [₱200] [₱500] [₱1,000]
+  ///   [            keypad           ]
   ///
   /// Everything is inside the dialog, so the Android keyboard never opens
   /// for cash and nothing gets covered.
@@ -458,46 +539,40 @@ class _PaymentDialogState extends State<PaymentDialog> {
           Expanded(
             child: _buildDisplayBox(
               label: 'Cash received',
-              amount: cash == null
-                  ? const Text('₱0.00', style: AppTextStyles.cashPlaceholder)
-                  : Text(formatPeso(cash), style: AppTextStyles.cashInput),
+              amount: cash == null ? '₱0.00' : formatPeso(cash),
+              background: AppColors.surface,
+              border: AppColors.borderStrong,
+              labelColor: AppColors.text2,
+              amountColor: cash == null
+                  ? AppColors.borderStrong
+                  : AppColors.ink,
             ),
           ),
-          const SizedBox(width: AppSpacing.md),
+          const SizedBox(width: AppSpacing.s16),
           Expanded(child: _buildChange()),
         ],
       ),
-      const SizedBox(height: AppSpacing.sm),
-      SizedBox(
-        height: AppSpacing.cashKeypadHeight,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      const SizedBox(height: AppSpacing.s16),
+      Row(
+        children: [
+          Expanded(child: _buildQuickCashButton('Exact', _totalDue)),
+          for (final amount in _quickCashAmounts) ...[
+            const SizedBox(width: AppSpacing.s8),
             Expanded(
-              child: NumberKeypad(
-                onDigits: _onKeypadDigits,
-                onBackspace: _onKeypadBackspace,
-                onClear: _onKeypadClear,
-              ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            SizedBox(
-              width: AppSpacing.quickCashColumnWidth,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: _buildQuickCashButton('Exact', _totalDue)),
-                  for (final amount in _quickCashAmounts) ...[
-                    const SizedBox(height: AppSpacing.sm),
-                    Expanded(
-                      child: _buildQuickCashButton('₱${amount ~/ 100}', amount),
-                    ),
-                  ],
-                ],
+              // ₱1,000.00 → "₱1,000": bills have no centavos.
+              child: _buildQuickCashButton(
+                formatPeso(amount).replaceFirst('.00', ''),
+                amount,
               ),
             ),
           ],
-        ),
+        ],
+      ),
+      const SizedBox(height: AppSpacing.s16),
+      NumberKeypad(
+        onDigits: _onKeypadDigits,
+        onBackspace: _onKeypadBackspace,
+        onClear: _onKeypadClear,
       ),
     ];
   }
@@ -505,17 +580,16 @@ class _PaymentDialogState extends State<PaymentDialog> {
   /// A bill smaller than the total can't pay for the order, so its button
   /// is disabled.
   Widget _buildQuickCashButton(String label, int amount) {
-    return OutlinedButton(
+    return AppButton(
+      label: label,
+      variant: AppButtonVariant.secondary,
+      size: AppButtonSize.small,
       onPressed: amount >= _totalDue ? () => _setCashReceived(amount) : null,
-      style: OutlinedButton.styleFrom(
-        textStyle: AppTextStyles.button,
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-      ),
-      child: Text(label),
     );
   }
 
-  /// "Change ₱155.00" in green, or "Short by ₱45.00" in red.
+  /// "Change ₱155.00" on green, "Short by ₱45.00" on red, or an empty grey
+  /// box before any cash is entered.
   Widget _buildChange() {
     final cash = _cashReceived;
     final change = _change;
@@ -523,49 +597,69 @@ class _PaymentDialogState extends State<PaymentDialog> {
     if (cash == null) {
       return _buildDisplayBox(
         label: 'Change',
-        amount: const Text('—', style: AppTextStyles.changeAmount),
+        amount: '—',
+        background: AppColors.tile,
+        labelColor: AppColors.muted,
+        amountColor: AppColors.muted,
       );
     }
     if (change == null) {
       return _buildDisplayBox(
         label: 'Short by',
-        amount: Text(
-          formatPeso(_totalDue - cash),
-          style: AppTextStyles.shortAmount,
-        ),
+        amount: formatPeso(_totalDue - cash),
+        background: AppColors.dangerSoft,
+        labelColor: AppColors.danger,
+        amountColor: AppColors.danger,
       );
     }
     return _buildDisplayBox(
       label: 'Change',
-      amount: Text(formatPeso(change), style: AppTextStyles.changeAmount),
+      amount: formatPeso(change),
+      background: AppColors.successSoft,
+      labelColor: AppColors.success,
+      amountColor: AppColors.success,
     );
   }
 
-  /// A bordered box with a small label on top and a big amount on the
-  /// right, like the display on a cash register.
-  Widget _buildDisplayBox({required String label, required Widget amount}) {
+  /// A box with a small label on top and a big amount under it, like the
+  /// display on a cash register.
+  Widget _buildDisplayBox({
+    required String label,
+    required String amount,
+    required Color background,
+    required Color labelColor,
+    required Color amountColor,
+    Color? border,
+  }) {
     return Container(
-      height: AppSpacing.cashDisplayHeight,
+      height: AppSizes.cashDisplayHeight,
       padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm,
+        horizontal: AppSpacing.s16,
+        vertical: AppSpacing.s8,
       ),
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppSpacing.radius),
-        border: Border.all(color: AppColors.border, width: 2),
+        color: background,
+        borderRadius: AppRadius.card,
+        border: border == null
+            ? null
+            : Border.all(color: border, width: AppSizes.borderWidth),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(label, style: AppTextStyles.sectionLabel),
+          Text(label, style: AppTextStyles.label.copyWith(color: labelColor)),
           // Expanded gives the amount all the height under the label, and
           // _fitWidth shrinks it if it's too big for that space (very big
-          // amounts, or a larger font later) instead of overflowing.
+          // amounts) instead of overflowing.
           Expanded(
             child: Align(
-              alignment: Alignment.bottomRight,
-              child: _fitWidth(amount),
+              alignment: Alignment.centerLeft,
+              child: _fitWidth(
+                Text(
+                  amount,
+                  style: AppTextStyles.cashAmount.copyWith(color: amountColor),
+                ),
+              ),
             ),
           ),
         ],
@@ -575,62 +669,83 @@ class _PaymentDialogState extends State<PaymentDialog> {
 
   List<Widget> _buildGcashSection() {
     return [
-      _buildTextField(
-        controller: _gcashReferenceController,
-        label: 'GCash reference no. (optional)',
-        keyboardType: TextInputType.number,
+      Container(
+        padding: const EdgeInsets.all(AppSpacing.s16),
+        decoration: BoxDecoration(
+          color: AppColors.infoSoft,
+          borderRadius: AppRadius.card,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(
+              Icons.info_outline,
+              size: AppSizes.icon,
+              color: AppColors.info,
+            ),
+            const SizedBox(width: AppSpacing.s12),
+            Expanded(
+              child: Text(
+                "Check the customer's GCash confirmation for the exact "
+                '${formatPeso(_totalDue)} before confirming.',
+                style: AppTextStyles.body.copyWith(color: AppColors.info),
+              ),
+            ),
+          ],
+        ),
       ),
-      const SizedBox(height: AppSpacing.md),
-      const Text(
-        "Check the customer's GCash confirmation for the exact total due "
-        'before confirming.',
-        style: AppTextStyles.body,
+      const SizedBox(height: AppSpacing.s16),
+      AppTextField(
+        label: 'GCash reference no. (optional)',
+        controller: _gcashReferenceController,
+        keyboardType: TextInputType.number,
+        onChanged: (_) => _refresh(),
       ),
     ];
   }
 
-  /// Cancel, the reason Confirm is disabled (if any), and Confirm.
+  /// Why Confirm is disabled (if it is), then Cancel and Confirm payment.
   Widget _buildActions() {
-    final message = _saveError ?? (_isSaving ? null : _missingInfo);
+    final saveError = _saveError;
+    final missingInfo = _isSaving ? null : _missingInfo;
 
-    return Padding(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      child: Row(
-        children: [
-          OutlinedButton(
-            onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-            style: OutlinedButton.styleFrom(
-              textStyle: AppTextStyles.button,
-              minimumSize: const Size(160, AppSpacing.minTapTarget),
-            ),
-            child: const Text('Cancel'),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (saveError != null || missingInfo != null) ...[
+          Text(
+            saveError ?? missingInfo!,
+            textAlign: TextAlign.right,
+            // A failed save is an error (red); missing info is a hint.
+            style: saveError != null
+                ? AppTextStyles.label.copyWith(color: AppColors.danger)
+                : AppTextStyles.label.copyWith(color: AppColors.muted),
           ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Text(
-              message ?? '',
-              textAlign: TextAlign.right,
-              style: AppTextStyles.hint,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          FilledButton(
-            onPressed: _canConfirm ? _confirm : null,
-            style: FilledButton.styleFrom(
-              backgroundColor: AppColors.charge,
-              foregroundColor: AppColors.onCharge,
-              textStyle: AppTextStyles.button,
-              minimumSize: const Size(260, AppSpacing.chargeButtonHeight),
-            ),
-            child: _isSaving
-                ? const SizedBox.square(
-                    dimension: 28,
-                    child: CircularProgressIndicator(color: AppColors.onCharge),
-                  )
-                : Text('Confirm ${formatPeso(_totalDue)}'),
-          ),
+          const SizedBox(height: AppSpacing.s8),
         ],
-      ),
+        Row(
+          children: [
+            Expanded(
+              child: AppButton(
+                label: 'Cancel',
+                variant: AppButtonVariant.secondary,
+                size: AppButtonSize.large,
+                onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.s16),
+            Expanded(
+              flex: 3,
+              child: AppButton(
+                label: _isSaving ? 'Saving…' : 'Confirm payment',
+                variant: AppButtonVariant.charge,
+                size: AppButtonSize.large,
+                onPressed: _canConfirm ? _confirm : null,
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -641,54 +756,5 @@ class _PaymentDialogState extends State<PaymentDialog> {
   /// `object-fit: scale-down`.
   Widget _fitWidth(Widget child) {
     return FittedBox(fit: BoxFit.scaleDown, child: child);
-  }
-
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String label,
-    TextInputType? keyboardType,
-    TextCapitalization capitalization = TextCapitalization.none,
-  }) {
-    return TextField(
-      controller: controller,
-      onChanged: (_) => _refresh(),
-      style: AppTextStyles.input,
-      keyboardType: keyboardType,
-      textCapitalization: capitalization,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
-    );
-  }
-
-  /// A row of large toggle buttons where exactly one is selected.
-  /// Used for Cash/GCash and Senior Citizen/PWD.
-  ///
-  /// Dart note: `<T>` makes this a *generic* function: it works for any type
-  /// T. Calling `_buildSegmented<PaymentMethod>(...)` fills T in, so
-  /// `values`, `selected` and `onSelected` must all be PaymentMethods.
-  /// (Like TypeScript generics, if you've seen those.)
-  Widget _buildSegmented<T>({
-    required List<T> values,
-    required T selected,
-    required String Function(T value) labelOf,
-    required ValueChanged<T> onSelected,
-  }) {
-    return SegmentedButton<T>(
-      segments: [
-        for (final value in values)
-          ButtonSegment<T>(value: value, label: Text(labelOf(value))),
-      ],
-      // SegmentedButton supports picking several, so it takes a Set.
-      // `{selected}` is a Set with one value.
-      selected: {selected},
-      onSelectionChanged: (selection) => onSelected(selection.first),
-      showSelectedIcon: false,
-      style: SegmentedButton.styleFrom(
-        textStyle: AppTextStyles.button,
-        minimumSize: const Size(0, AppSpacing.minTapTarget),
-      ),
-    );
   }
 }
