@@ -11,9 +11,11 @@ import 'package:pos_flutter/models/menu_category.dart';
 import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
+import 'package:pos_flutter/models/sales_history.dart';
 import 'package:pos_flutter/services/audit_details.dart';
 import 'package:pos_flutter/services/sample_menu.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/utils/order_number.dart';
 
 /// Everything that reads or writes the local SQLite database goes through
 /// this class, so the screens never need to write SQL themselves.
@@ -88,6 +90,14 @@ class DatabaseService {
   final ValueNotifier<int> menuRevision = ValueNotifier(0);
 
   void _menuChanged() => menuRevision.value++;
+
+  /// Goes up by one when a sale is saved, voided or refunded, so Sales
+  /// history (which stays open in the background) can reload.
+  final ValueNotifier<int> salesRevision = ValueNotifier(0);
+
+  /// The current time, from the same clock as the database's own records.
+  /// Screens use it for "Today", so tests can pick what today is.
+  DateTime now() => _clock();
 
   /// Dart note: `??=` means "if this is null, set it to the right side".
   /// So the first call opens the database and later calls reuse it.
@@ -1106,7 +1116,7 @@ class DatabaseService {
   /// missing items.
   Future<int> insertSale(Sale sale) async {
     final db = await _db;
-    return db.transaction((txn) async {
+    final saleId = await db.transaction((txn) async {
       // Inside a transaction, always use `txn`, not `db`. Using `db` here
       // would wait for the transaction to finish, and it never would.
       // insert() returns the id SQLite gave the new row.
@@ -1126,10 +1136,12 @@ class DatabaseService {
       }
       return saleId;
     });
+    salesRevision.value++;
+    return saleId;
   }
 
   /// Loads one saved sale with its items, or `null` if there is no sale
-  /// with that id. Used for receipts (and sales history later).
+  /// with that id. Used for receipts and the Sales history detail.
   Future<Sale?> getSale(int id) async {
     final db = await _db;
 
@@ -1214,7 +1226,7 @@ class DatabaseService {
     }
 
     final db = await _db;
-    return db.transaction((txn) async {
+    final saved = await db.transaction((txn) async {
       final rows = await txn.query(
         'sales',
         columns: ['total', 'status'],
@@ -1260,6 +1272,121 @@ class DatabaseService {
       );
       return reversal;
     });
+    salesRevision.value++;
+    return saved;
+  }
+
+  // ---------- Sales history ----------
+
+  /// The WHERE part of the Sales history queries for [filter], with its
+  /// `?` values. Shared by [getSalesPage] and [getSalesSummary], so the
+  /// list and the summary line above it always agree.
+  ///
+  /// Dart note: `(String, List<Object?>)` is a *record*: two values
+  /// returned together without making a class, a bit like returning
+  /// `[where, args]` from a JS function, but with the types checked.
+  static (String, List<Object?>) _salesWhere(SalesFilter filter) {
+    final clauses = ['created_at >= ?', 'created_at < ?'];
+    final args = <Object?>[
+      filter.range.from.millisecondsSinceEpoch,
+      filter.range.to.millisecondsSinceEpoch,
+    ];
+
+    final method = filter.paymentMethod;
+    if (method != null) {
+      clauses.add('payment_method = ?');
+      args.add(method.dbValue);
+    }
+
+    final search = filter.search.trim();
+    if (search.isNotEmpty) {
+      // LIKE '%juan%' finds "Juan dela Cruz" (any case). `%` and `_` are
+      // wildcards in LIKE, so if the cashier types them they are escaped
+      // with a backslash to mean the plain character.
+      final escaped = search.replaceAllMapped(
+        RegExp(r'[\\%_]'),
+        (match) => '\\${match[0]}',
+      );
+      final nameMatches = r"discount_name LIKE ? ESCAPE '\'";
+      final orderNumber = parseOrderNumber(search);
+      if (orderNumber != null) {
+        clauses.add('(id = ? OR $nameMatches)');
+        args.add(orderNumber);
+      } else {
+        clauses.add(nameMatches);
+      }
+      args.add('%$escaped%');
+    }
+    return (clauses.join(' AND '), args);
+  }
+
+  /// One page of Sales history rows for [filter], newest first. Pass
+  /// [offset] = the number of rows already shown to get the next page.
+  ///
+  /// Only the columns the table shows are loaded (plus the item count), so
+  /// a month of sales stays fast; the full sale is loaded with [getSale]
+  /// when a row is tapped.
+  Future<List<SaleListEntry>> getSalesPage(
+    SalesFilter filter, {
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final db = await _db;
+    // Dart note: this "destructures" the record into two variables, like
+    // `const [where, args] = salesWhere(filter)` in JS.
+    final (where, args) = _salesWhere(filter);
+    final rows = await db.rawQuery(
+      '''
+      SELECT id, created_at, total, status, payment_method, discount_type,
+             (SELECT COALESCE(SUM(quantity), 0) FROM sale_items
+              WHERE sale_id = sales.id) AS item_count
+      FROM sales
+      WHERE $where
+      ORDER BY created_at DESC, id DESC
+      LIMIT ? OFFSET ?
+      ''',
+      [...args, limit, offset],
+    );
+    return rows.map(SaleListEntry.fromMap).toList();
+  }
+
+  /// The counts and total for the line under "Sales history". Voided and
+  /// refunded sales are counted separately and left out of the order
+  /// count and the total.
+  Future<SalesSummary> getSalesSummary(SalesFilter filter) async {
+    final db = await _db;
+    final (where, args) = _salesWhere(filter);
+    // `CASE WHEN ... THEN ... ELSE 0 END` counts or adds up only the rows
+    // that match, all in one pass over the table.
+    final rows = await db.rawQuery(
+      '''
+      SELECT
+        COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0)
+          AS paid_count,
+        COALESCE(SUM(CASE WHEN status = ? THEN total ELSE 0 END), 0)
+          AS paid_total,
+        COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0)
+          AS voided_count,
+        COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0)
+          AS refunded_count
+      FROM sales
+      WHERE $where
+      ''',
+      [
+        SaleStatus.paid.dbValue,
+        SaleStatus.paid.dbValue,
+        SaleStatus.voided.dbValue,
+        SaleStatus.refunded.dbValue,
+        ...args,
+      ],
+    );
+    final row = rows.single;
+    return SalesSummary(
+      paidCount: row['paid_count'] as int,
+      paidTotal: row['paid_total'] as int,
+      voidedCount: row['voided_count'] as int,
+      refundedCount: row['refunded_count'] as int,
+    );
   }
 
   // ---------- Activity log ----------

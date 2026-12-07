@@ -1,6 +1,7 @@
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/receipt.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/utils/date_time_format.dart';
 
 /// Characters per line on a 58mm thermal printer (with the standard font).
 const int receipt58mmWidth = 32;
@@ -256,11 +257,6 @@ List<String> wrapText(String text, int width) {
 /// "Dec 06, 2026 02:35 PM": spelled-out month so there's no mix-up between
 /// 06/12 and 12/06. Written by hand so we don't need the `intl` package.
 String formatReceiptDateTime(DateTime dateTime) {
-  const months = [
-    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', //
-    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
-  ];
-
   String twoDigits(int number) => number.toString().padLeft(2, '0');
 
   // 0:xx is 12 AM, 12:xx is 12 PM, 13:xx is 1 PM.
@@ -268,7 +264,7 @@ String formatReceiptDateTime(DateTime dateTime) {
   final amPm = dateTime.hour < 12 ? 'AM' : 'PM';
 
   // `month` is 1–12, list positions are 0–11, hence the `- 1`.
-  return '${months[dateTime.month - 1]} ${twoDigits(dateTime.day)}, '
+  return '${monthNames[dateTime.month - 1]} ${twoDigits(dateTime.day)}, '
       '${dateTime.year} ${twoDigits(hour12)}:${twoDigits(dateTime.minute)} '
       '$amPm';
 }

@@ -109,6 +109,13 @@ class AppTextStyles {
     fontFeatures: [FontFeature.tabularFigures()],
   );
 
+  /// Table cells (Sales history): item size at body weight, so rows read
+  /// at arm's length. The order number uses [item] (semibold) instead.
+  static final TextStyle tableCell = item.copyWith(fontWeight: FontWeight.w500);
+
+  /// Table column headings ("Order", "Time"): label size, muted.
+  static final TextStyle tableHeader = label.copyWith(color: AppColors.muted);
+
   /// Navigation rail labels ("Order", "History"): caption size, semibold.
   static final TextStyle navLabel = caption.copyWith(
     fontWeight: FontWeight.w600,

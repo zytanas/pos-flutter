@@ -10,8 +10,10 @@ import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
+import 'package:pos_flutter/models/sales_history.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/sample_menu.dart';
+import 'package:pos_flutter/utils/date_range.dart';
 
 /// Builds a database exactly as version 1 of the app (phase 2) left it,
 /// with one menu item and one sale already in it.
@@ -1455,5 +1457,218 @@ void main() {
       expect(secondPage.map((e) => e.details), ['morning']);
       await db.close();
     });
+  });
+
+  group('sales history', () {
+    final today = DateRange.day(DateTime(2026, 12, 7));
+    final yesterday = DateRange.day(DateTime(2026, 12, 6));
+
+    /// Saves a sale of [total] centavos at [at] and returns its number.
+    /// [quantities] are the line quantities (2 + 1 = 3 items).
+    Future<int> addSale(
+      DatabaseService db,
+      DateTime at,
+      int total, {
+      PaymentMethod method = PaymentMethod.cash,
+      String? seniorName,
+      List<int> quantities = const [1],
+    }) {
+      return db.insertSale(
+        Sale(
+          createdAt: at,
+          subtotal: total,
+          total: total,
+          items: [
+            for (final quantity in quantities)
+              SaleItem(
+                menuItemId: 'x',
+                name: 'Latte',
+                unitPrice: 0,
+                quantity: quantity,
+              ),
+          ],
+          payment: method == PaymentMethod.cash
+              ? Payment.cash(cashReceived: total, changeAmount: 0)
+              : const Payment.gcash(),
+          discount: seniorName == null
+              ? null
+              : Discount(
+                  type: DiscountType.seniorCitizen,
+                  amount: 0,
+                  customerName: seniorName,
+                  idNumber: 'SC-1',
+                ),
+        ),
+      );
+    }
+
+    test(
+      'rows: newest first, with item count, payment, discount, status',
+      () async {
+        final db = openDb();
+        final first = await addSale(
+          db,
+          DateTime(2026, 12, 7, 9),
+          50000,
+          seniorName: 'Juan dela Cruz',
+          quantities: [2, 1, 1],
+        );
+        final second = await addSale(
+          db,
+          DateTime(2026, 12, 7, 10),
+          14000,
+          method: PaymentMethod.gcash,
+        );
+        await db.reverseSale(
+          saleId: second,
+          type: ReversalType.voidSale,
+          reason: ReversalReason.wrongItem,
+        );
+        await addSale(db, DateTime(2026, 12, 6, 23, 59), 9900); // yesterday
+
+        final rows = await db.getSalesPage(SalesFilter(range: today));
+        expect(rows.map((r) => r.id), [second, first]);
+        expect(rows[0].status, SaleStatus.voided);
+        expect(rows[0].paymentMethod, PaymentMethod.gcash);
+        expect(rows[0].discountType, isNull);
+        expect(rows[1].itemCount, 4);
+        expect(rows[1].total, 50000);
+        expect(rows[1].discountType, DiscountType.seniorCitizen);
+        expect(rows[1].createdAt, DateTime(2026, 12, 7, 9));
+
+        final yesterdayRows = await db.getSalesPage(
+          SalesFilter(range: yesterday),
+        );
+        expect(yesterdayRows.single.total, 9900);
+        await db.close();
+      },
+    );
+
+    test(
+      'totals leave out voided and refunded sales, but count them',
+      () async {
+        final db = openDb();
+        await addSale(db, DateTime(2026, 12, 7, 9), 50000);
+        await addSale(db, DateTime(2026, 12, 7, 9, 30), 30000);
+        final voided = await addSale(db, DateTime(2026, 12, 7, 10), 14000);
+        final refunded = await addSale(db, DateTime(2026, 12, 7, 11), 22500);
+        await addSale(db, DateTime(2026, 12, 6, 12), 99900); // yesterday
+        await db.reverseSale(
+          saleId: voided,
+          type: ReversalType.voidSale,
+          reason: ReversalReason.duplicateOrder,
+        );
+        await db.reverseSale(
+          saleId: refunded,
+          type: ReversalType.refund,
+          reason: ReversalReason.customerChangedMind,
+        );
+
+        final summary = await db.getSalesSummary(SalesFilter(range: today));
+        expect(summary.paidCount, 2);
+        expect(summary.paidTotal, 80000); // ₱500 + ₱300, not the ₱140/₱225
+        expect(summary.voidedCount, 1);
+        expect(summary.refundedCount, 1);
+
+        // Both still show in the list.
+        expect(await db.getSalesPage(SalesFilter(range: today)), hasLength(4));
+
+        // A day without sales.
+        final empty = await db.getSalesSummary(
+          SalesFilter(range: DateRange.day(DateTime(2026, 12, 1))),
+        );
+        expect(empty.paidCount, 0);
+        expect(empty.paidTotal, 0);
+        await db.close();
+      },
+    );
+
+    test(
+      'payment filter and search (order number or Senior/PWD name)',
+      () async {
+        final db = openDb();
+        final juan = await addSale(
+          db,
+          DateTime(2026, 12, 7, 9),
+          40000,
+          seniorName: 'Juan dela Cruz',
+        );
+        final gcash = await addSale(
+          db,
+          DateTime(2026, 12, 7, 10),
+          20000,
+          method: PaymentMethod.gcash,
+          seniorName: 'Maria Santos',
+        );
+        final plain = await addSale(db, DateTime(2026, 12, 7, 11), 10000);
+
+        Future<List<int>> ids({
+          PaymentMethod? method,
+          String search = '',
+        }) async {
+          final rows = await db.getSalesPage(
+            SalesFilter(range: today, paymentMethod: method, search: search),
+          );
+          return rows.map((r) => r.id).toList();
+        }
+
+        expect(await ids(method: PaymentMethod.cash), [plain, juan]);
+        expect(await ids(method: PaymentMethod.gcash), [gcash]);
+
+        // Order number, typed any way.
+        expect(await ids(search: '$plain'), [plain]);
+        expect(await ids(search: '#000$plain'), [plain]);
+        // Part of a name, any case.
+        expect(await ids(search: 'juan'), [juan]);
+        expect(await ids(search: 'SANTOS'), [gcash]);
+        expect(await ids(search: 'nobody'), isEmpty);
+        // `%` and `_` are plain characters, not wildcards.
+        expect(await ids(search: '%'), isEmpty);
+        expect(await ids(search: '_'), isEmpty);
+        // Search and payment filter together.
+        expect(await ids(method: PaymentMethod.cash, search: 'maria'), isEmpty);
+
+        // The summary follows the same filters.
+        final summary = await db.getSalesSummary(
+          SalesFilter(range: today, search: 'juan'),
+        );
+        expect(summary.paidCount, 1);
+        expect(summary.paidTotal, 40000);
+        await db.close();
+      },
+    );
+
+    test('pages continue without gaps or repeats', () async {
+      final db = openDb();
+      for (var i = 0; i < 7; i++) {
+        await addSale(db, DateTime(2026, 12, 7, 8, i), 100 * (i + 1));
+      }
+      final filter = SalesFilter(range: today);
+      final page1 = await db.getSalesPage(filter, limit: 3);
+      final page2 = await db.getSalesPage(filter, limit: 3, offset: 3);
+      final page3 = await db.getSalesPage(filter, limit: 3, offset: 6);
+      expect(page1.map((r) => r.id), [7, 6, 5]);
+      expect(page2.map((r) => r.id), [4, 3, 2]);
+      expect(page3.map((r) => r.id), [1]);
+      await db.close();
+    });
+
+    test(
+      'saving, voiding and refunding tell Sales history to reload',
+      () async {
+        final db = openDb();
+        var changes = 0;
+        db.salesRevision.addListener(() => changes++);
+        final id = await addSale(db, DateTime(2026, 12, 7, 9), 10000);
+        expect(changes, 1);
+        await db.reverseSale(
+          saleId: id,
+          type: ReversalType.refund,
+          reason: ReversalReason.paymentIssue,
+        );
+        expect(changes, 2);
+        await db.close();
+      },
+    );
   });
 }

@@ -4,6 +4,7 @@ import 'package:pos_flutter/screens/menu_management_screen.dart';
 import 'package:pos_flutter/screens/order_screen.dart';
 import 'package:pos_flutter/screens/owner_pin_screen.dart';
 import 'package:pos_flutter/screens/placeholder_screen.dart';
+import 'package:pos_flutter/screens/sales_history_screen.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/owner_pin_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
@@ -116,10 +117,8 @@ class _AppShellState extends State<AppShell> {
       AppDestination.order => OrderScreen(
         databaseService: widget.databaseService,
       ),
-      AppDestination.history => PlaceholderScreen(
-        title: 'Sales history',
-        icon: destination.icon,
-        phase: 8,
+      AppDestination.history => SalesHistoryScreen(
+        databaseService: widget.databaseService,
       ),
       AppDestination.menu => _ownerOnly(
         title: 'Menu management',

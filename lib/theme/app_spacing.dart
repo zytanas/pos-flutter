@@ -90,6 +90,13 @@ class AppSizes {
   /// The amber "Owner mode" pill (Menu management.png).
   static const double ownerBadgeHeight = 32;
 
+  /// Sales history (Sales history.png): each row of the table (also the
+  /// tap target, so at least 56), and the date and payment filters.
+  static const double tableRowHeight = 56;
+  static const double tableHeaderHeight = 44;
+  static const double historyDateFilterWidth = 360;
+  static const double historyPaymentFilterWidth = 180;
+
   /// The owner PIN screen: the keypad column, and each PIN dot.
   static const double pinPadWidth = 320;
   static const double pinDot = 14;

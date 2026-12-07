@@ -1,0 +1,445 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'package:pos_flutter/models/payment.dart';
+import 'package:pos_flutter/models/sales_history.dart';
+import 'package:pos_flutter/services/database_service.dart';
+import 'package:pos_flutter/theme/app_colors.dart';
+import 'package:pos_flutter/theme/app_radius.dart';
+import 'package:pos_flutter/theme/app_spacing.dart';
+import 'package:pos_flutter/theme/app_text_styles.dart';
+import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/utils/date_range.dart';
+import 'package:pos_flutter/utils/date_time_format.dart';
+import 'package:pos_flutter/widgets/app_button.dart';
+import 'package:pos_flutter/widgets/sales_table.dart';
+import 'package:pos_flutter/widgets/search_field.dart';
+import 'package:pos_flutter/widgets/segmented_control.dart';
+
+/// The date choices above the table.
+enum DatePreset {
+  today('Today'),
+  yesterday('Yesterday'),
+  thisWeek('This week'),
+
+  /// Opens a date range picker.
+  custom('Custom');
+
+  const DatePreset(this.label);
+
+  final String label;
+}
+
+/// Sales history (Sales history.png): every order, newest first, with
+/// filters. Open to everyone (cashiers look up orders too); voiding and
+/// refunding will ask for the owner PIN.
+///
+/// ```
+/// Sales history
+/// Today · 24 orders · ₱6,284.50 · 1 voided · 1 refunded
+/// [🔍 Order # or name] [Today|Yesterday|This week|Custom] [All payments ▾]
+/// | Order  Time      Items  Payment  Discount   Total     Status |
+/// | #0024  10:43 AM  4      Cash     Senior     ₱500.00   Paid   |
+/// ```
+///
+/// Rows are loaded a page at a time ([_pageSize]); scrolling near the
+/// bottom loads the next page, so a month of sales stays fast.
+class SalesHistoryScreen extends StatefulWidget {
+  final DatabaseService databaseService;
+
+  const SalesHistoryScreen({super.key, required this.databaseService});
+
+  @override
+  State<SalesHistoryScreen> createState() => _SalesHistoryScreenState();
+}
+
+class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
+  static const int _pageSize = 50;
+
+  /// How long to wait after the last keystroke before searching, so typing
+  /// "Juan" runs one search instead of four.
+  static const Duration _searchDelay = Duration(milliseconds: 300);
+
+  /// Load the next page when the list is this close to its end (pixels).
+  static const double _loadMoreThreshold = 400;
+
+  // ----- Filters -----
+  DatePreset _preset = DatePreset.today;
+
+  /// The days picked for Custom (only used while [_preset] is custom).
+  DateRange? _customRange;
+  PaymentMethod? _paymentMethod; // null = all payments
+  String _search = '';
+  Timer? _searchTimer;
+
+  // ----- What's shown -----
+  List<SaleListEntry> _entries = const [];
+  SalesSummary _summary = SalesSummary.empty;
+
+  /// The filter the shown rows were loaded with. "Load more" uses the same
+  /// one, so the next page continues the same list.
+  SalesFilter? _loadedFilter;
+  bool _isLoading = true;
+  bool _loadFailed = false;
+  bool _hasMore = false;
+  bool _isLoadingMore = false;
+
+  /// The tapped row (the detail panel comes in the next step).
+  int? _selectedId;
+
+  /// Goes up with every new load. A slow load that finishes after a newer
+  /// one started is ignored, so old results never replace new ones (e.g.
+  /// when the filters are changed quickly).
+  int _loadGeneration = 0;
+
+  final ScrollController _scrollController = ScrollController();
+
+  DatabaseService get _db => widget.databaseService;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+    // Reload when a sale is made, voided or refunded elsewhere in the app
+    // (this screen stays alive in the background).
+    _db.salesRevision.addListener(_load);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _db.salesRevision.removeListener(_load);
+    _searchTimer?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  // ---------- Loading ----------
+
+  /// The date range for the chosen preset, worked out from "now" each
+  /// time, so "Today" moves on after midnight.
+  DateRange get _range {
+    final now = _db.now();
+    return switch (_preset) {
+      DatePreset.today => DateRange.day(now),
+      DatePreset.yesterday => DateRange.day(
+        DateTime(now.year, now.month, now.day - 1),
+      ),
+      DatePreset.thisWeek => DateRange.week(now),
+      DatePreset.custom => _customRange ?? DateRange.day(now),
+    };
+  }
+
+  SalesFilter get _filter => SalesFilter(
+    range: _range,
+    paymentMethod: _paymentMethod,
+    search: _search,
+  );
+
+  /// Loads the summary and the first page for the current filters.
+  Future<void> _load() async {
+    final generation = ++_loadGeneration;
+    final filter = _filter;
+    try {
+      final summary = await _db.getSalesSummary(filter);
+      final page = await _db.getSalesPage(filter, limit: _pageSize);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _summary = summary;
+        _entries = page;
+        _loadedFilter = filter;
+        _hasMore = page.length == _pageSize;
+        _isLoading = false;
+        _isLoadingMore = false;
+        _loadFailed = false;
+      });
+      // Back to the top for the new list.
+      if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    } catch (error, stackTrace) {
+      debugPrint('Could not load sales: $error\n$stackTrace');
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _isLoading = false;
+        _loadFailed = true;
+      });
+    }
+  }
+
+  /// Loads the next page and adds it below the rows already shown.
+  Future<void> _loadMore() async {
+    final filter = _loadedFilter;
+    if (filter == null || !_hasMore || _isLoadingMore || _isLoading) return;
+    final generation = _loadGeneration;
+    setState(() => _isLoadingMore = true);
+    try {
+      final page = await _db.getSalesPage(
+        filter,
+        limit: _pageSize,
+        offset: _entries.length,
+      );
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        // Dart note: `[...a, ...b]` joins two lists, like in JS.
+        _entries = [..._entries, ...page];
+        _hasMore = page.length == _pageSize;
+        _isLoadingMore = false;
+      });
+    } catch (error, stackTrace) {
+      debugPrint('Could not load more sales: $error\n$stackTrace');
+      if (!mounted || generation != _loadGeneration) return;
+      // Stop trying; changing a filter or a new sale loads again.
+      setState(() {
+        _isLoadingMore = false;
+        _hasMore = false;
+      });
+    }
+  }
+
+  void _onScroll() {
+    final position = _scrollController.position;
+    if (position.extentAfter < _loadMoreThreshold) _loadMore();
+  }
+
+  // ---------- Filter changes ----------
+
+  void _onSearchChanged(String text) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(_searchDelay, () {
+      if (!mounted || text == _search) return;
+      setState(() => _search = text);
+      _load();
+    });
+  }
+
+  Future<void> _onPresetChanged(DatePreset preset) async {
+    if (preset == DatePreset.custom) {
+      await _pickCustomRange();
+      return;
+    }
+    if (preset == _preset) return;
+    setState(() => _preset = preset);
+    _load();
+  }
+
+  /// Opens the date range picker. Cancelling keeps the current choice.
+  Future<void> _pickCustomRange() async {
+    final today = startOfDay(_db.now());
+    final current = _customRange;
+    // Flutter note: showDateRangePicker is Flutter's built-in calendar
+    // dialog. `await` waits until it closes; it gives null on Cancel.
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: today,
+      currentDate: today,
+      initialDateRange: current == null
+          ? DateTimeRange(start: today, end: today)
+          : DateTimeRange(start: current.from, end: current.lastDay),
+      helpText: 'Choose dates',
+      saveText: 'Show',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _preset = DatePreset.custom;
+      _customRange = DateRange.days(picked.start, picked.end);
+    });
+    _load();
+  }
+
+  void _onPaymentChanged(PaymentMethod? method) {
+    if (method == _paymentMethod) return;
+    setState(() => _paymentMethod = method);
+    _load();
+  }
+
+  // ---------- Building ----------
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: ColoredBox(
+        color: AppColors.surface,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.s24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Sales history', style: AppTextStyles.title),
+              const SizedBox(height: AppSpacing.s4),
+              Text(
+                _summaryText,
+                style: AppTextStyles.body.copyWith(color: AppColors.muted),
+              ),
+              const SizedBox(height: AppSpacing.s16),
+              _buildFilters(),
+              const SizedBox(height: AppSpacing.s16),
+              Expanded(child: _buildTableCard()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// "Today · 24 orders · ₱6,284.50 · 1 voided · 1 refunded". The voided
+  /// and refunded parts only appear when there are some.
+  String get _summaryText {
+    final rangeLabel = _preset == DatePreset.custom
+        ? formatDateRange(_range)
+        : _preset.label;
+    if (_isLoading || _loadFailed) return rangeLabel;
+    final s = _summary;
+    final orders = s.paidCount == 1 ? '1 order' : '${s.paidCount} orders';
+    return [
+      rangeLabel,
+      orders,
+      formatPeso(s.paidTotal),
+      if (s.voidedCount > 0) '${s.voidedCount} voided',
+      if (s.refundedCount > 0) '${s.refundedCount} refunded',
+    ].join(' · ');
+  }
+
+  Widget _buildFilters() {
+    return Row(
+      children: [
+        Expanded(
+          child: SearchField(
+            hintText: 'Order # or name',
+            onChanged: _onSearchChanged,
+          ),
+        ),
+        const SizedBox(width: AppSpacing.s12),
+        SizedBox(
+          width: AppSizes.historyDateFilterWidth,
+          child: SegmentedControl<DatePreset>(
+            segments: [
+              for (final preset in DatePreset.values)
+                Segment(value: preset, label: preset.label),
+            ],
+            selected: _preset,
+            onChanged: _onPresetChanged,
+          ),
+        ),
+        const SizedBox(width: AppSpacing.s12),
+        SizedBox(
+          width: AppSizes.historyPaymentFilterWidth,
+          child: _buildPaymentFilter(),
+        ),
+      ],
+    );
+  }
+
+  /// "All payments ▾", same dropdown style as the Edit item panel's
+  /// Category field.
+  Widget _buildPaymentFilter() {
+    // Dart note: `DropdownButtonFormField<PaymentMethod?>` allows null as a
+    // value, which here means "All payments".
+    return DropdownButtonFormField<PaymentMethod?>(
+      key: const ValueKey('payment-filter'),
+      initialValue: _paymentMethod,
+      isExpanded: true,
+      icon: const Icon(Icons.keyboard_arrow_down),
+      borderRadius: AppRadius.input,
+      dropdownColor: AppColors.surface,
+      style: AppTextStyles.item.copyWith(color: AppColors.ink),
+      decoration: const InputDecoration(
+        constraints: BoxConstraints.tightFor(height: AppSizes.buttonSmall),
+        contentPadding: EdgeInsets.symmetric(horizontal: AppSpacing.s16),
+      ),
+      items: [
+        const DropdownMenuItem(value: null, child: Text('All payments')),
+        for (final method in PaymentMethod.values)
+          DropdownMenuItem(value: method, child: Text(method.label)),
+      ],
+      onChanged: _onPaymentChanged,
+    );
+  }
+
+  Widget _buildTableCard() {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: AppRadius.card,
+        border: Border.all(color: AppColors.border),
+      ),
+      // Flutter note: ClipRRect cuts the children to the rounded corners,
+      // so the grey header and the row highlight don't poke out.
+      child: ClipRRect(
+        borderRadius: AppRadius.card,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SalesTableHeader(),
+            Expanded(child: _buildTableBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTableBody() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_loadFailed) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Could not load sales.', style: AppTextStyles.item),
+            const SizedBox(height: AppSpacing.s16),
+            AppButton(
+              label: 'Try again',
+              variant: AppButtonVariant.secondary,
+              onPressed: () {
+                setState(() => _isLoading = true);
+                _load();
+              },
+            ),
+          ],
+        ),
+      );
+    }
+    if (_entries.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('No orders found', style: AppTextStyles.heading),
+            const SizedBox(height: AppSpacing.s4),
+            Text(
+              _search.trim().isNotEmpty || _paymentMethod != null
+                  ? 'Try another search or payment filter.'
+                  : 'No orders were made in this period.',
+              style: AppTextStyles.body.copyWith(color: AppColors.muted),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Flutter note: ListView.builder only builds the rows that are on
+    // screen (like a virtual list in Vue), so long lists stay smooth.
+    return ListView.builder(
+      controller: _scrollController,
+      itemCount: _entries.length + (_hasMore ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index == _entries.length) {
+          // The last row while more pages remain: a small spinner.
+          return const Padding(
+            padding: EdgeInsets.all(AppSpacing.s16),
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final entry = _entries[index];
+        return SalesTableRow(
+          key: ValueKey(entry.id),
+          entry: entry,
+          isSelected: entry.id == _selectedId,
+          onTap: () => setState(() => _selectedId = entry.id),
+        );
+      },
+    );
+  }
+}

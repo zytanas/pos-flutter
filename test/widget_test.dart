@@ -6,6 +6,8 @@ import 'package:pos_flutter/main.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
+import 'package:pos_flutter/models/sale.dart';
+import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
@@ -20,6 +22,7 @@ import 'package:pos_flutter/widgets/menu_tile.dart';
 import 'package:pos_flutter/widgets/nav_rail.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
 import 'package:pos_flutter/widgets/receipt_paper.dart';
+import 'package:pos_flutter/widgets/sales_table.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
 
 void main() {
@@ -232,7 +235,7 @@ void main() {
 
     // History is open to everyone.
     await goTo(tester, 'History');
-    expect(find.text('Coming in phase 8'), findsOneWidget);
+    expect(find.text('Sales history'), findsOneWidget);
     // The order screen is hidden (but kept alive) meanwhile.
     expect(find.text('Americano'), findsNothing);
 
@@ -1096,5 +1099,242 @@ void main() {
     expect(find.text('Payment'), findsNothing);
     expect(find.text('Charge ₱345.00'), findsOneWidget);
     expect(await tester.runAsync(() => db.getSale(1)), isNull);
+  });
+
+  group('Sales history', () {
+    /// "Now" for these tests: Monday, Dec 7, 2026, 3 PM.
+    final now = DateTime(2026, 12, 7, 15);
+
+    setUp(() {
+      db = DatabaseService(
+        factory: databaseFactoryFfi,
+        path: inMemoryDatabasePath,
+        clock: () => now,
+      );
+    });
+
+    /// Saves a sale on the real clock (database work can't finish on the
+    /// test's fake clock).
+    Future<int> addSale(
+      WidgetTester tester,
+      DateTime at,
+      int total, {
+      PaymentMethod method = PaymentMethod.cash,
+      String? seniorName,
+      int quantity = 1,
+    }) async {
+      final id = await tester.runAsync(
+        () => db.insertSale(
+          Sale(
+            createdAt: at,
+            subtotal: total,
+            total: total,
+            items: [
+              SaleItem(
+                menuItemId: 'cof-latte',
+                name: 'Café Latte',
+                unitPrice: total ~/ quantity,
+                quantity: quantity,
+              ),
+            ],
+            payment: method == PaymentMethod.cash
+                ? Payment.cash(cashReceived: total, changeAmount: 0)
+                : const Payment.gcash(),
+            discount: seniorName == null
+                ? null
+                : Discount(
+                    type: DiscountType.seniorCitizen,
+                    amount: 0,
+                    customerName: seniorName,
+                    idNumber: 'SC-1',
+                  ),
+          ),
+        ),
+      );
+      return id!;
+    }
+
+    Future<void> reverse(WidgetTester tester, int id, ReversalType type) =>
+        tester.runAsync(
+          () => db.reverseSale(
+            saleId: id,
+            type: type,
+            reason: ReversalReason.wrongItem,
+          ),
+        );
+
+    /// Like pumpUntilFound, but waits for [finder] to disappear.
+    Future<void> pumpUntilGone(WidgetTester tester, Finder finder) async {
+      for (var i = 0; i < 100 && finder.evaluate().isNotEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(finder, findsNothing);
+    }
+
+    Future<void> search(WidgetTester tester, String text) async {
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(SearchField),
+          matching: find.byType(TextField),
+        ),
+        text,
+      );
+      // The search waits 300 ms after the last keystroke.
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> pickPayment(WidgetTester tester, String label) async {
+      await tester.tap(find.byKey(const ValueKey('payment-filter')));
+      await tester.pumpAndSettle();
+      // The open menu is drawn on top, so its item is the last match.
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('list, summary, payment filter, search, yesterday', (
+      WidgetTester tester,
+    ) async {
+      await addSale(
+        tester,
+        DateTime(2026, 12, 7, 9),
+        50000,
+        seniorName: 'Juan dela Cruz',
+        quantity: 2,
+      );
+      final voided = await addSale(
+        tester,
+        DateTime(2026, 12, 7, 10, 18),
+        14000,
+      );
+      await addSale(
+        tester,
+        DateTime(2026, 12, 7, 10, 31),
+        30000,
+        method: PaymentMethod.gcash,
+      );
+      await addSale(tester, DateTime(2026, 12, 6, 18), 6500); // yesterday
+      final refunded = await addSale(tester, DateTime(2026, 12, 7, 11), 22500);
+      await reverse(tester, voided, ReversalType.voidSale);
+      await reverse(tester, refunded, ReversalType.refund);
+
+      await openApp(tester);
+      await goTo(tester, 'History');
+      await pumpUntilFound(tester, find.text('#0001'));
+
+      // Today: voided and refunded are listed but not in the total.
+      expect(
+        find.text('Today · 2 orders · ₱800.00 · 1 voided · 1 refunded'),
+        findsOneWidget,
+      );
+      for (final order in ['#0001', '#0002', '#0003', '#0005']) {
+        expect(find.text(order), findsOneWidget);
+      }
+      expect(find.text('#0004'), findsNothing); // yesterday's
+      expect(find.text('Senior'), findsOneWidget);
+      expect(find.text('Voided'), findsOneWidget);
+      expect(find.text('Refunded'), findsOneWidget);
+      expect(find.text('Paid'), findsNWidgets(2));
+
+      // Newest first.
+      final top = tester.getTopLeft(find.text('#0005')).dy;
+      final bottom = tester.getTopLeft(find.text('#0001')).dy;
+      expect(top, lessThan(bottom));
+
+      // The voided total is struck through; the refunded one isn't.
+      final voidedTotal = tester.widget<Text>(find.text('₱140.00'));
+      expect(voidedTotal.style!.decoration, TextDecoration.lineThrough);
+      final refundedTotal = tester.widget<Text>(find.text('₱225.00'));
+      expect(
+        refundedTotal.style!.decoration,
+        isNot(TextDecoration.lineThrough),
+      );
+
+      // Tapping a row selects it (the detail panel comes in step 3).
+      await tester.tap(find.text('#0003'));
+      await tester.pump();
+      SalesTableRow rowOf(String order) => tester.widget<SalesTableRow>(
+        find.ancestor(
+          of: find.text(order),
+          matching: find.byType(SalesTableRow),
+        ),
+      );
+      expect(rowOf('#0003').isSelected, isTrue);
+      expect(rowOf('#0001').isSelected, isFalse);
+
+      // GCash only.
+      await pickPayment(tester, 'GCash');
+      await pumpUntilGone(tester, find.text('#0001'));
+      expect(find.text('#0003'), findsOneWidget);
+      expect(find.text('Today · 1 order · ₱300.00'), findsOneWidget);
+      await pickPayment(tester, 'All payments');
+      await pumpUntilFound(tester, find.text('#0001'));
+
+      // Search by name, then by order number.
+      await search(tester, 'juan');
+      await pumpUntilGone(tester, find.text('#0002'));
+      expect(find.text('#0001'), findsOneWidget);
+      await search(tester, '#0002');
+      await pumpUntilGone(tester, find.text('#0001'));
+      // Looked for in the table only: the search box shows "#0002" too.
+      expect(
+        find.descendant(
+          of: find.byType(SalesTableRow),
+          matching: find.text('#0002'),
+        ),
+        findsOneWidget,
+      );
+      await search(tester, 'nobody');
+      await pumpUntilFound(tester, find.text('No orders found'));
+      await search(tester, '');
+      await pumpUntilFound(tester, find.text('#0001'));
+
+      // Yesterday.
+      await tester.tap(find.text('Yesterday'));
+      await tester.pump();
+      await pumpUntilFound(tester, find.text('#0004'));
+      expect(find.text('#0001'), findsNothing);
+      expect(find.text('Yesterday · 1 order · ₱65.00'), findsOneWidget);
+
+      // A new sale shows up without leaving the screen.
+      await addSale(tester, DateTime(2026, 12, 6, 19), 10000);
+      await pumpUntilFound(tester, find.text('#0006'));
+      expect(find.text('Yesterday · 2 orders · ₱165.00'), findsOneWidget);
+    });
+
+    testWidgets('loads more orders while scrolling', (
+      WidgetTester tester,
+    ) async {
+      await tester.runAsync(() async {
+        for (var i = 0; i < 60; i++) {
+          await db.insertSale(
+            Sale(
+              createdAt: DateTime(2026, 12, 7, 8).add(Duration(minutes: i)),
+              subtotal: 10000,
+              total: 10000,
+              items: const [],
+              payment: const Payment.cash(cashReceived: 10000, changeAmount: 0),
+            ),
+          );
+        }
+      });
+
+      await openApp(tester);
+      await goTo(tester, 'History');
+      await pumpUntilFound(tester, find.text('#0060'));
+      expect(find.text('Today · 60 orders · ₱6,000.00'), findsOneWidget);
+
+      // Keep scrolling down; the oldest order is on the second page.
+      for (var i = 0; i < 20 && find.text('#0001').evaluate().isEmpty; i++) {
+        await tester.drag(find.byType(ListView), const Offset(0, -1500));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(find.text('#0001'), findsOneWidget);
+    });
   });
 }
