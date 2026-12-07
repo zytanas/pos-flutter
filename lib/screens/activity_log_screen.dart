@@ -289,9 +289,21 @@ class _ActivityLogScreenState extends State<ActivityLogScreen> {
       ),
       child: _columns(
         when: Text(when, style: AppTextStyles.body.tabular),
-        who: Text(
-          entry.actor.label,
-          style: AppTextStyles.body.copyWith(color: AppColors.text2),
+        // Who was signed in (from phase 9), with whose authority below:
+        // "Ana / Owner" means Ana's session, approved with the owner PIN.
+        // Older entries only have the authority.
+        who: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              entry.cashierName ?? entry.actor.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.body.copyWith(color: AppColors.text2),
+            ),
+            if (entry.cashierName != null)
+              Text(entry.actor.label, style: AppTextStyles.caption),
+          ],
         ),
         what: Text(
           entry.action.label,
@@ -323,7 +335,7 @@ class _ActivityLogScreenState extends State<ActivityLogScreen> {
     required Widget details,
   }) {
     const whenWidth = 140.0;
-    const whoWidth = 96.0;
+    const whoWidth = 140.0;
     const whatWidth = 200.0;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s16),

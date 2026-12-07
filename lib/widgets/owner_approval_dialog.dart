@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:pos_flutter/services/owner_pin_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_radius.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
@@ -16,7 +16,7 @@ import 'package:pos_flutter/widgets/owner_pin_pad.dart';
 /// ```dart
 /// final approved = await showOwnerApprovalDialog(
 ///   context: context,
-///   pinService: pinService,
+///   staffService: staffService,
 ///   explanation: 'Approve void of order #0024 · ₱500.00',
 ///   approving: 'Void order #0024',
 /// );
@@ -25,7 +25,7 @@ import 'package:pos_flutter/widgets/owner_pin_pad.dart';
 /// [approving] goes into the activity log with any wrong PIN.
 Future<bool> showOwnerApprovalDialog({
   required BuildContext context,
-  required OwnerPinService pinService,
+  required StaffService staffService,
   required String explanation,
   required String approving,
   String submitLabel = 'Approve',
@@ -60,10 +60,9 @@ Future<bool> showOwnerApprovalDialog({
               // Balances the × button's side, so the pad is centered.
               padding: const EdgeInsets.only(right: AppSpacing.s16),
               child: OwnerPinPad(
-                pinService: pinService,
+                staffService: staffService,
                 explanation: explanation,
                 submitLabel: submitLabel,
-                allowSetup: false,
                 approving: approving,
                 onSuccess: () => Navigator.of(dialogContext).pop(true),
               ),

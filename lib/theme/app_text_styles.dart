@@ -163,6 +163,17 @@ class AppTextStyles {
     color: AppColors.muted,
   );
 
+  /// The owner's recovery code ("7KQ4-M9TX-3WPA"): big, monospace and
+  /// spaced out, so it's easy to copy by hand without mixing up letters.
+  static const TextStyle recoveryCode = TextStyle(
+    fontFamily: 'monospace',
+    fontFamilyFallback: ['Roboto Mono', 'Consolas', 'Courier New', 'Courier'],
+    fontSize: 28,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 2,
+    color: AppColors.ink,
+  );
+
   /// The change to hand back, the biggest number in the app so the cashier
   /// can read it from arm's length. Matched to the screenshot.
   static const TextStyle changeDue = TextStyle(

@@ -31,6 +31,10 @@ class Receipt {
   final int orderNumber;
   final DateTime dateTime;
 
+  /// Who rang it up, or null for sales from before staff profiles (the
+  /// line is then left out).
+  final String? cashierName;
+
   /// The lines of the order. A SaleItem already has everything a receipt
   /// line needs: name, quantity, unit price and line total.
   final List<SaleItem> items;
@@ -55,6 +59,7 @@ class Receipt {
     required this.footer,
     required this.orderNumber,
     required this.dateTime,
+    this.cashierName,
     required this.items,
     required this.subtotal,
     required this.total,
@@ -86,6 +91,7 @@ class Receipt {
       footer: options.footer,
       orderNumber: orderNumber,
       dateTime: sale.createdAt,
+      cashierName: sale.cashierName,
       items: sale.items,
       subtotal: sale.subtotal,
       total: sale.total,

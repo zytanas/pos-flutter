@@ -465,6 +465,29 @@ void main() {
       );
     });
 
+    test('the cashier prints under the date; old sales without one have no '
+        'line', () {
+      final sale = saleOf([
+        item('Latte', 15000, 1),
+      ], payment: const Payment.gcash());
+      final withCashier = Sale(
+        id: sale.id,
+        createdAt: sale.createdAt,
+        subtotal: sale.subtotal,
+        total: sale.total,
+        items: sale.items,
+        payment: sale.payment,
+        cashierId: 'staff-1',
+        cashierName: 'Ana',
+      );
+      final lines = format(withCashier);
+      final date = lines.indexWhere((l) => l.startsWith('Date'));
+      expect(lines[date + 1], 'Cashier                      Ana');
+      expectFitsPaper(lines);
+
+      expect(format(sale).any((l) => l.startsWith('Cashier')), isFalse);
+    });
+
     test('a blank store contact prints no line', () {
       const noContact = AppSettings(
         store: StoreInfo(

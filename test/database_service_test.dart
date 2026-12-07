@@ -11,6 +11,7 @@ import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/models/sales_history.dart';
+import 'package:pos_flutter/models/staff_member.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/sample_menu.dart';
 import 'package:pos_flutter/utils/date_range.dart';
@@ -408,6 +409,51 @@ Future<void> createVersion5Database(String path) async {
     'related_id': '1',
   });
   await db.close();
+}
+
+/// Version 5 plus version 6's one change (discount_vat_exempt on sales),
+/// as phase 9 step 2 left a tablet. Sale 3 has a VAT-exempt discount.
+/// Never change it: it stands for databases already out there.
+Future<void> createVersion6Database(String path) async {
+  await createVersion5Database(path);
+  final db = await databaseFactoryFfi.openDatabase(
+    path,
+    options: OpenDatabaseOptions(
+      version: 6,
+      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      onUpgrade: (db, oldVersion, newVersion) => db.execute(
+        'ALTER TABLE sales ADD COLUMN '
+        'discount_vat_exempt INTEGER NOT NULL DEFAULT 0',
+      ),
+    ),
+  );
+  await db.insert('sales', {
+    'id': 3,
+    'created_at': DateTime(2026, 12, 6, 10).millisecondsSinceEpoch,
+    'subtotal': 10000,
+    'total': 7143,
+    'payment_method': 'cash',
+    'cash_received': 10000,
+    'change_amount': 2857,
+    'discount_type': 'senior_citizen',
+    'discount_amount': 2857,
+    'discount_vat_exempt': 1071,
+    'discount_name': 'Lola Remedios',
+    'discount_id_number': 'SC-1',
+  });
+  await db.insert('audit_log', {
+    'created_at': DateTime(2026, 12, 6, 11).millisecondsSinceEpoch,
+    'actor': 'owner',
+    'action': 'settings_changed',
+    'details': 'VAT-registered: off → on',
+  });
+  await db.close();
+}
+
+/// The owner's PIN hash, read through the staff table (version 7+).
+Future<String?> ownerPinHash(DatabaseService db) async {
+  final owner = (await db.getStaff()).where((m) => m.isOwner).single;
+  return db.getStaffPinHash(owner.id);
 }
 
 /// Opens the file without running any upgrade, to look at it directly.
@@ -1170,10 +1216,8 @@ void main() {
           ('Grande', 11000),
         ]);
         expect(menu.addOnsFor(wintermelon).single.name, 'Pearls');
-        expect(
-          await db.getSetting('owner_pin_hash'),
-          'pbkdf2-sha256\$stored-hash',
-        );
+        // The owner PIN made it all the way (it's in the staff table now).
+        expect(await ownerPinHash(db), 'pbkdf2-sha256\$stored-hash');
 
         // The activity log starts empty.
         expect(
@@ -1261,10 +1305,7 @@ void main() {
         to: DateTime(2100),
       );
       expect(log.single.action, AuditAction.saleVoided);
-      expect(
-        await db.getSetting('owner_pin_hash'),
-        'pbkdf2-sha256\$stored-hash',
-      );
+      expect(await ownerPinHash(db), 'pbkdf2-sha256\$stored-hash');
 
       // A new VAT-exempt discount is saved with its VAT part, and the
       // numbering continues.
@@ -1319,6 +1360,133 @@ void main() {
 
       expect(upgraded, await schema(freshPath));
       expect(upgraded, contains('sales.discount_vat_exempt INTEGER 1 0 pk0'));
+    });
+  });
+
+  group('upgrade from version 6', () {
+    test('the owner PIN becomes an owner profile; old rows have no '
+        'cashier', () async {
+      await createVersion6Database(dbPath);
+      final db = openDb();
+
+      // One owner, named "Owner", with the same PIN hash, so the PIN the
+      // owner knows keeps working. No recovery code yet.
+      final staff = await db.getStaff();
+      expect(staff, hasLength(1));
+      expect(staff.single.name, 'Owner');
+      expect(staff.single.role, StaffRole.owner);
+      expect(staff.single.isActive, isTrue);
+      expect(await ownerPinHash(db), 'pbkdf2-sha256\$stored-hash');
+      expect(await db.getRecoveryHash(), isNull);
+      // Moved, not copied.
+      expect(await db.getSetting('owner_pin_hash'), isNull);
+
+      // Old sales, the void and the log are kept, without a cashier.
+      for (final id in [1, 2, 3]) {
+        expect((await db.getSale(id))!.cashierName, isNull);
+      }
+      final voided = (await db.getSale(1))!;
+      expect(voided.status, SaleStatus.voided);
+      expect(voided.reversal!.cashierName, isNull);
+      expect((await db.getSale(3))!.discount!.vatExempt, 1071);
+      final log = await db.getAuditLog(
+        from: DateTime(2000),
+        to: DateTime(2100),
+      );
+      expect(log.map((e) => e.action), [
+        AuditAction.settingsChanged,
+        AuditAction.saleVoided,
+      ]);
+      expect(log.every((e) => e.cashierName == null), isTrue);
+
+      // New rows get whoever is signed in.
+      db.signedInStaffId = staff.single.id;
+      final newId = await db.insertSale(
+        Sale(
+          createdAt: DateTime(2026, 12, 7, 9),
+          subtotal: 9000,
+          total: 9000,
+          items: const [
+            SaleItem(
+              menuItemId: 'item-wintermelon',
+              name: 'Wintermelon',
+              unitPrice: 9000,
+              quantity: 1,
+            ),
+          ],
+        ),
+      );
+      expect(newId, 4);
+      expect((await db.getSale(4))!.cashierName, 'Owner');
+      await db.close();
+
+      final raw = await openRaw(dbPath);
+      expect(await raw.getVersion(), DatabaseService.version);
+      await raw.close();
+    });
+
+    test('a tablet that never set an owner PIN gets no owner', () async {
+      await createVersion6Database(dbPath);
+      final raw = await databaseFactoryFfi.openDatabase(dbPath);
+      await raw.delete('app_settings', where: "key = 'owner_pin_hash'");
+      await raw.close();
+
+      final db = openDb();
+      expect(await db.getStaff(), isEmpty);
+      await db.close();
+    });
+
+    test('ends with the same table layout as a fresh install', () async {
+      await createVersion6Database(dbPath);
+      final db = openDb();
+      await db.getMenu();
+      await db.close();
+      final upgraded = await schema(dbPath);
+
+      final freshPath = '${tempDir.path}${Platform.pathSeparator}fresh.db';
+      final fresh = DatabaseService(
+        factory: databaseFactoryFfi,
+        path: freshPath,
+      );
+      await fresh.getMenu();
+      await fresh.close();
+
+      expect(upgraded, await schema(freshPath));
+      for (final table in ['sales', 'sale_reversals', 'audit_log']) {
+        expect(
+          upgraded,
+          contains('$table.cashier_id -> staff.id on delete NO ACTION'),
+        );
+      }
+      expect(upgraded, contains('index idx_staff_one_owner on staff'));
+    });
+
+    test('the database refuses a second owner', () async {
+      final db = openDb();
+      await db.insertStaff(
+        name: 'Maria',
+        role: StaffRole.owner,
+        pinHash: 'hash-1',
+        action: AuditAction.ownerPinSet,
+      );
+      await expectLater(
+        db.insertStaff(
+          name: 'Someone',
+          role: StaffRole.owner,
+          pinHash: 'hash-2',
+          action: AuditAction.ownerPinSet,
+        ),
+        throwsA(isA<DatabaseException>()),
+      );
+      // Cashiers are fine.
+      await db.insertStaff(
+        name: 'Ana',
+        role: StaffRole.cashier,
+        pinHash: 'hash-3',
+        action: AuditAction.staffAdded,
+      );
+      expect((await db.getStaff()).map((m) => m.name), ['Maria', 'Ana']);
+      await db.close();
     });
   });
 

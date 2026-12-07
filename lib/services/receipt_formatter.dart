@@ -32,6 +32,7 @@ String formatReceipt(Sale sale, AppSettings settings) {
 /// --------------------------------
 /// Order No.                     12
 /// Date       Dec 06, 2026 02:35 PM
+/// Cashier                      Ana
 /// --------------------------------
 /// Café Latte (Large)
 ///   + Oat milk
@@ -116,6 +117,9 @@ class ReceiptFormatter {
     // ----- Order number and date -----
     lines.addAll(_leftRight('Order No.', '${receipt.orderNumber}'));
     lines.addAll(_leftRight('Date', formatReceiptDateTime(receipt.dateTime)));
+    if (receipt.cashierName case final cashier?) {
+      lines.addAll(_leftRight('Cashier', cashier));
+    }
     lines.add(_divider('-'));
 
     // ----- Items -----

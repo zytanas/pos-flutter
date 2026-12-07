@@ -118,6 +118,18 @@ class AppSizes {
   /// Room under the dots for a 2-line error ("Wrong PIN...").
   static const double pinMessageHeight = 48;
 
+  /// The recovery code screen and dialog.
+  static const double recoveryCodeWidth = 400;
+
+  /// Lock screen: the list of names on the left, each name's row (a big
+  /// target: 64), and the "Set up the owner" card.
+  static const double lockStaffListWidth = 400;
+  static const double lockStaffRowHeight = 64;
+  static const double setupCardWidth = 440;
+
+  /// The signed-in person's initial in the navigation rail.
+  static const double avatar = 36;
+
   /// Order complete screen ("Order complete + receipt.png"): the summary
   /// column (card and buttons) and the receipt panel on the right.
   static const double completeContentWidth = 440;

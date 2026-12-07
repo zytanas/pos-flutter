@@ -12,6 +12,7 @@ import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/models/sales_history.dart';
+import 'package:pos_flutter/models/staff_member.dart';
 import 'package:pos_flutter/services/audit_details.dart';
 import 'package:pos_flutter/services/sample_menu.dart';
 import 'package:pos_flutter/utils/currency.dart';
@@ -65,9 +66,12 @@ class DatabaseService {
   ///               audit_log
   ///   6  phase 9: discount_vat_exempt on sales (VAT-exempt Senior/PWD
   ///               discount at VAT-registered stores)
+  ///   7  phase 9: staff (owner and cashiers, the owner PIN moves here from
+  ///               app_settings); cashier_id on sales, sale_reversals and
+  ///               audit_log
   ///
   /// Public so tests can check an upgraded file ends at this version.
-  static const int version = 6;
+  static const int version = 7;
 
   final DatabaseFactory _factory;
   final String? _customPath;
@@ -96,6 +100,13 @@ class DatabaseService {
   /// Goes up by one when a sale is saved, voided or refunded, so Sales
   /// history (which stays open in the background) can reload.
   final ValueNotifier<int> salesRevision = ValueNotifier(0);
+
+  /// The id of the staff member signed in at the lock screen, or null while
+  /// nobody is. StaffService sets it on sign-in and clears it on Lock.
+  ///
+  /// Every new sale, void, refund and activity log entry is stamped with it
+  /// (their `cashier_id`), here in one place, so no screen can forget.
+  String? signedInStaffId;
 
   /// The current time, from the same clock as the database's own records.
   /// Screens use it for "Today", so tests can pick what today is.
@@ -315,6 +326,58 @@ class DatabaseService {
     'discount_vat_exempt INTEGER NOT NULL DEFAULT 0',
   ];
 
+  /// Staff profiles (version 7): the one owner and the cashiers.
+  ///
+  /// Only a hash of each PIN is stored (see utils/pin_hash.dart), and for
+  /// the owner, a hash of the recovery code. Rows are never deleted: old
+  /// sales point to them. `is_active` = 0 hides a cashier from the lock
+  /// screen.
+  static const String _createStaff = '''
+    CREATE TABLE staff (
+      id            TEXT PRIMARY KEY,
+      name          TEXT NOT NULL,
+      role          TEXT NOT NULL,     -- 'owner' or 'cashier'
+      pin_hash      TEXT NOT NULL,
+      recovery_hash TEXT,              -- owner only, NULL until created
+      is_active     INTEGER NOT NULL DEFAULT 1,
+      sort_order    INTEGER NOT NULL,
+      created_at    INTEGER NOT NULL   -- milliseconds since 1970 (UTC)
+    )
+  ''';
+
+  /// A "partial" unique index: it only covers rows where role = 'owner', so
+  /// SQLite refuses a second owner row, while any number of cashiers is
+  /// fine.
+  static const String _indexOneOwner =
+      "CREATE UNIQUE INDEX idx_staff_one_owner ON staff(role) "
+      "WHERE role = 'owner'";
+
+  /// Tables that get a `cashier_id` in version 7: who was signed in when a
+  /// sale, void/refund or log entry was made. NULL for older rows (shown as
+  /// "—"). New installs add it the same way as upgrades, see `_onCreate`.
+  static const List<String> _tablesWithCashierId = [
+    'sales',
+    'sale_reversals',
+    'audit_log',
+  ];
+
+  // SQLite needs a column added with REFERENCES to default to NULL, which
+  // it does when no DEFAULT is given.
+  static const String _cashierIdColumn = 'cashier_id TEXT REFERENCES staff(id)';
+
+  /// The `app_settings` key the owner PIN hash used before version 7.
+  static const String _oldOwnerPinKey = 'owner_pin_hash';
+
+  /// Version 7's changes, shared by new installs and upgrades: the staff
+  /// table, and cashier_id on the three tables.
+  void _addVersion7Tables(Batch batch) {
+    batch.execute(_createStaff);
+    batch.execute(_indexOneOwner);
+    for (final table in _tablesWithCashierId) {
+      batch.execute('ALTER TABLE $table ADD COLUMN $_cashierIdColumn');
+    }
+  }
+
   // ---------- Creating and upgrading ----------
 
   /// Runs only once: when the database file is first created.
@@ -374,6 +437,10 @@ class DatabaseService {
     batch.execute(_createAppSettings);
     batch.execute(_createAuditLog);
     _indexesAddedInV5.forEach(batch.execute);
+
+    // --- Staff ---
+    // Empty: the lock screen asks the owner to set up their profile first.
+    _addVersion7Tables(batch);
 
     // --- Seed the starter menu ---
     _insertMenu(batch, sampleMenu);
@@ -466,6 +533,48 @@ class DatabaseService {
         await db.execute('ALTER TABLE sales ADD COLUMN $column');
       }
     }
+
+    if (oldVersion < 7) {
+      await _upgradeToVersion7(db);
+    }
+  }
+
+  /// Version 7 (phase 9) adds staff profiles:
+  ///   - the staff table, and an empty cashier_id on sales, voids/refunds
+  ///     and the activity log (older rows show "—"),
+  ///   - the owner PIN moves from app_settings to an owner profile named
+  ///     "Owner" (renamable in Settings). Same hash, so the PIN the owner
+  ///     knows keeps working. No recovery code yet: Settings offers to
+  ///     create one.
+  /// A tablet that never set an owner PIN gets no owner row; the lock
+  /// screen asks for one, as on a new install.
+  Future<void> _upgradeToVersion7(Database db) async {
+    final pinRows = await db.query(
+      'app_settings',
+      where: 'key = ?',
+      whereArgs: [_oldOwnerPinKey],
+    );
+
+    final batch = db.batch();
+    _addVersion7Tables(batch);
+    if (pinRows.isNotEmpty) {
+      batch.insert('staff', {
+        'id': _newId('staff'),
+        'name': 'Owner',
+        'role': 'owner',
+        'pin_hash': pinRows.first['value'],
+        'is_active': 1,
+        'sort_order': 0,
+        'created_at': _clock().millisecondsSinceEpoch,
+      });
+      // Moved, not copied: one place for the PIN, so they can't disagree.
+      batch.delete(
+        'app_settings',
+        where: 'key = ?',
+        whereArgs: [_oldOwnerPinKey],
+      );
+    }
+    await batch.commit(noResult: true);
   }
 
   /// Version 3 (phase 6) reshapes the menu:
@@ -1039,6 +1148,7 @@ class DatabaseService {
       action: action,
       details: details,
       relatedId: relatedId?.toString(),
+      cashierId: signedInStaffId,
     );
     await txn.insert('audit_log', entry.toMap());
   }
@@ -1176,7 +1286,12 @@ class DatabaseService {
       // Inside a transaction, always use `txn`, not `db`. Using `db` here
       // would wait for the transaction to finish, and it never would.
       // insert() returns the id SQLite gave the new row.
-      final saleId = await txn.insert('sales', sale.toMap());
+      // The signed-in staff member is recorded with the sale, unless the
+      // sale already names one (tests do).
+      final saleId = await txn.insert('sales', {
+        ...sale.toMap(),
+        'cashier_id': sale.cashierId ?? signedInStaffId,
+      });
 
       for (final item in sale.items) {
         final saleItemId = await txn.insert(
@@ -1204,7 +1319,18 @@ class DatabaseService {
     // The `?` in the where text is filled in with the value from
     // `whereArgs`. Always do this instead of gluing values into the SQL
     // string: sqflite escapes the value safely for you.
-    final saleRows = await db.query('sales', where: 'id = ?', whereArgs: [id]);
+    //
+    // `LEFT JOIN staff` adds the cashier's name as `cashier_name`. LEFT
+    // (not plain JOIN) keeps sales with no cashier (made before staff
+    // profiles existed); their name is NULL.
+    final saleRows = await db.rawQuery(
+      '''
+      SELECT sales.*, staff.name AS cashier_name
+      FROM sales LEFT JOIN staff ON staff.id = sales.cashier_id
+      WHERE sales.id = ?
+      ''',
+      [id],
+    );
     if (saleRows.isEmpty) {
       return null;
     }
@@ -1238,10 +1364,14 @@ class DatabaseService {
     ];
 
     // The void or refund record, if there is one (at most one per sale).
-    final reversalRows = await db.query(
-      'sale_reversals',
-      where: 'sale_id = ?',
-      whereArgs: [id],
+    final reversalRows = await db.rawQuery(
+      '''
+      SELECT sale_reversals.*, staff.name AS cashier_name
+      FROM sale_reversals
+        LEFT JOIN staff ON staff.id = sale_reversals.cashier_id
+      WHERE sale_reversals.sale_id = ?
+      ''',
+      [id],
     );
     return Sale.fromMap(
       saleRows.first,
@@ -1307,6 +1437,7 @@ class DatabaseService {
         amount: rows.first['total'] as int,
         actor: actor,
         createdAt: _clock(),
+        cashierId: signedInStaffId,
       );
       await txn.insert('sale_reversals', reversal.toMap());
       await txn.update(
@@ -1474,17 +1605,177 @@ class DatabaseService {
     int offset = 0,
   }) async {
     final db = await _db;
-    final rows = await db.query(
-      'audit_log',
-      where: 'created_at >= ? AND created_at < ?',
-      whereArgs: [from.millisecondsSinceEpoch, to.millisecondsSinceEpoch],
+    // The staff name comes along as `cashier_name` (see getSale).
+    final rows = await db.rawQuery(
+      '''
+      SELECT audit_log.*, staff.name AS cashier_name
+      FROM audit_log LEFT JOIN staff ON staff.id = audit_log.cashier_id
+      WHERE audit_log.created_at >= ? AND audit_log.created_at < ?
+      ORDER BY audit_log.created_at DESC, audit_log.id DESC
+      LIMIT ? OFFSET ?
+      ''',
       // Newest first; `id` breaks ties between entries in the same
       // millisecond so they keep the order they were written in.
-      orderBy: 'created_at DESC, id DESC',
-      limit: limit,
-      offset: offset,
+      [from.millisecondsSinceEpoch, to.millisecondsSinceEpoch, limit, offset],
     );
     return rows.map(AuditEntry.fromMap).toList();
+  }
+
+  // ---------- Staff ----------
+  //
+  // These only read and write rows. The rules (PIN format, unique names,
+  // one owner, lockout after wrong PINs) are in StaffService, which is the
+  // only caller. PIN hashes never leave StaffService and this class.
+
+  /// Every staff member: the owner first, then cashiers in the order they
+  /// were added. Inactive ones included; the lock screen filters them out.
+  Future<List<StaffMember>> getStaff() async {
+    final db = await _db;
+    final rows = await db.query(
+      'staff',
+      orderBy: "role = 'owner' DESC, sort_order, created_at",
+    );
+    return rows.map(StaffMember.fromMap).toList();
+  }
+
+  /// The stored PIN hash of [staffId], or null if there is no such person.
+  Future<String?> getStaffPinHash(String staffId) =>
+      _staffColumn(staffId, 'pin_hash');
+
+  /// The owner's stored recovery code hash, or null if none was created.
+  Future<String?> getRecoveryHash() async {
+    final db = await _db;
+    final rows = await db.query(
+      'staff',
+      columns: ['recovery_hash'],
+      where: "role = 'owner'",
+    );
+    return rows.isEmpty ? null : rows.first['recovery_hash'] as String?;
+  }
+
+  Future<String?> _staffColumn(String staffId, String column) async {
+    final db = await _db;
+    final rows = await db.query(
+      'staff',
+      columns: [column],
+      where: 'id = ?',
+      whereArgs: [staffId],
+    );
+    return rows.isEmpty ? null : rows.first[column] as String?;
+  }
+
+  /// Adds a staff member and logs [action]. Returns the new profile.
+  ///
+  /// The owner row is only added once; SQLite's one-owner index refuses a
+  /// second one.
+  Future<StaffMember> insertStaff({
+    required String name,
+    required StaffRole role,
+    required String pinHash,
+    String? recoveryHash,
+    required AuditAction action,
+  }) async {
+    final member = StaffMember(id: _newId('staff'), name: name, role: role);
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.insert('staff', {
+        'id': member.id,
+        'name': member.name,
+        'role': role.dbValue,
+        'pin_hash': pinHash,
+        'recovery_hash': recoveryHash,
+        'is_active': 1,
+        'sort_order': await _nextSortOrder(txn, 'staff'),
+        'created_at': _clock().millisecondsSinceEpoch,
+      });
+      await _log(
+        txn,
+        action,
+        details: member.name,
+        relatedId: member.id,
+        actor: AuditActor.owner,
+      );
+    });
+    return member;
+  }
+
+  /// Renames [member] and logs "old → new".
+  Future<void> renameStaff(StaffMember member, String newName) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.update(
+        'staff',
+        {'name': newName},
+        where: 'id = ?',
+        whereArgs: [member.id],
+      );
+      await _log(
+        txn,
+        AuditAction.staffRenamed,
+        details: '${member.name} → $newName',
+        relatedId: member.id,
+      );
+    });
+  }
+
+  /// Makes a cashier active or inactive, and logs it.
+  Future<void> setStaffActive(StaffMember member, bool isActive) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.update(
+        'staff',
+        {'is_active': isActive ? 1 : 0},
+        where: 'id = ?',
+        whereArgs: [member.id],
+      );
+      await _log(
+        txn,
+        isActive ? AuditAction.staffReactivated : AuditAction.staffDeactivated,
+        details: member.name,
+        relatedId: member.id,
+      );
+    });
+  }
+
+  /// Saves a new PIN hash for [member] (and, for the owner, a new recovery
+  /// code hash), and logs [action]. The log says whose PIN it was, never
+  /// the PIN.
+  Future<void> setStaffPin(
+    StaffMember member, {
+    required String pinHash,
+    String? recoveryHash,
+    required AuditAction action,
+    AuditActor actor = AuditActor.owner,
+  }) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.update(
+        'staff',
+        // Dart note: `'key': ?value` adds the entry only when value isn't
+        // null, so a cashier's reset leaves recovery_hash alone.
+        {'pin_hash': pinHash, 'recovery_hash': ?recoveryHash},
+        where: 'id = ?',
+        whereArgs: [member.id],
+      );
+      await _log(
+        txn,
+        action,
+        details: member.name,
+        relatedId: member.id,
+        actor: actor,
+      );
+    });
+  }
+
+  /// Saves a new recovery code hash for the owner and logs it.
+  Future<void> setRecoveryHash(String recoveryHash) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.update('staff', {
+        'recovery_hash': recoveryHash,
+      }, where: "role = 'owner'");
+      await _log(txn, AuditAction.recoveryCodeCreated);
+    });
   }
 
   /// Closes the database. The app itself doesn't need to call this (the

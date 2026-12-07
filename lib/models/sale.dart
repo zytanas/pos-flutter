@@ -40,6 +40,15 @@ class Sale {
   /// The void or refund record, or null while the sale is [SaleStatus.paid].
   final SaleReversal? reversal;
 
+  /// The staff member signed in when the sale was made. Null for sales made
+  /// before staff profiles existed (shown as "—"). Saved as `cashier_id`;
+  /// the database service fills it in when the sale is saved.
+  final String? cashierId;
+
+  /// Their name, read from the staff table when the sale is loaded. Null
+  /// when [cashierId] is.
+  final String? cashierName;
+
   const Sale({
     this.id,
     required this.createdAt,
@@ -50,6 +59,8 @@ class Sale {
     this.discount,
     this.status = SaleStatus.paid,
     this.reversal,
+    this.cashierId,
+    this.cashierName,
   });
 
   /// The discount in centavos, 0 when there is none.
@@ -95,6 +106,8 @@ class Sale {
       discount: discount,
       status: status,
       reversal: reversal,
+      cashierId: cashierId,
+      cashierName: cashierName,
     );
   }
 
@@ -118,6 +131,7 @@ class Sale {
       // defaults to 0 in the database).
       ...?payment?.toMap(),
       ...?discount?.toMap(),
+      'cashier_id': cashierId,
     };
   }
 
@@ -143,6 +157,9 @@ class Sale {
       discount: Discount.fromMap(row),
       status: SaleStatus.fromDbValue(row['status'] as String),
       reversal: reversal,
+      cashierId: row['cashier_id'] as String?,
+      // Joined from the staff table by the query (see getSale).
+      cashierName: row['cashier_name'] as String?,
     );
   }
 }

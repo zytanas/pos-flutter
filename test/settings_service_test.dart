@@ -9,8 +9,8 @@ import 'package:pos_flutter/models/audit_entry.dart';
 import 'package:pos_flutter/models/store_info.dart';
 import 'package:pos_flutter/services/audit_details.dart';
 import 'package:pos_flutter/services/database_service.dart';
-import 'package:pos_flutter/services/owner_pin_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 
 const kapeKanto = AppSettings(
   store: StoreInfo(
@@ -176,14 +176,16 @@ void main() {
       );
     });
 
-    test('settings and the owner PIN share the table without touching each '
-        'other', () async {
-      await OwnerPinService(db).setFirstPin('2468');
+    test('saving settings leaves the owner PIN alone', () async {
+      await StaffService(db).setUpOwner(name: 'Maria', pin: '2468');
       final service = SettingsService(db);
       await service.load();
       await service.save(kapeKanto);
 
-      expect(await OwnerPinService(db).check('2468'), PinCheckResult.correct);
+      expect(
+        await StaffService(db).checkOwnerPin('2468'),
+        PinCheckResult.correct,
+      );
       final log = await settingsLog();
       expect(log.single.details, isNot(contains('pbkdf2')));
     });

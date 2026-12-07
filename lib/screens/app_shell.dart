@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/models/staff_member.dart';
+import 'package:pos_flutter/screens/lock_screen.dart';
 import 'package:pos_flutter/screens/menu_management_screen.dart';
 import 'package:pos_flutter/screens/order_screen.dart';
 import 'package:pos_flutter/screens/owner_pin_screen.dart';
@@ -7,23 +9,30 @@ import 'package:pos_flutter/screens/placeholder_screen.dart';
 import 'package:pos_flutter/screens/sales_history_screen.dart';
 import 'package:pos_flutter/screens/settings_screen.dart';
 import 'package:pos_flutter/services/database_service.dart';
-import 'package:pos_flutter/services/owner_pin_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/widgets/nav_rail.dart';
 import 'package:pos_flutter/widgets/owner_mode_badge.dart';
 
 /// The app's frame: the navigation rail on the left, the selected section
-/// on the right.
+/// on the right, and the lock screen over everything while nobody is
+/// signed in.
 ///
 /// All sections stay alive while you switch between them (IndexedStack),
 /// so the cart on the Order screen isn't lost when you peek at History.
-/// Full-screen steps like "Order complete" are pushed on top of the shell
-/// with the Navigator, so they cover the rail, as in the designs.
+/// The whole frame also stays alive under the lock screen, so a cashier
+/// who locks mid-order finds the cart still there.
 ///
-/// OWNER MODE: Menu, Reports and Settings are for the owner. They show the
-/// PIN screen until the owner PIN is entered; then all three are open
-/// ("owner mode") until Lock is tapped or the app goes to the background.
+/// OWNER MODE: Menu, Reports and Settings are for the owner.
+/// - When the owner is signed in, they open straight away.
+/// - When a cashier is signed in, they show the PIN screen until the
+///   owner PIN is entered. That owner mode ends as soon as you go to
+///   Order or History, on Lock, or when the app goes to the background.
+///
+/// Locking: Lock signs out (the lock screen shows). Going to the
+/// background signs out too while the owner is signed in, so an
+/// unattended tablet is never left with the owner's access.
 class AppShell extends StatefulWidget {
   final DatabaseService databaseService;
 
@@ -31,10 +40,15 @@ class AppShell extends StatefulWidget {
   /// screens that print receipts and the Settings tab that edits them.
   final SettingsService settingsService;
 
+  /// Who is signed in, and every PIN. One for the whole app, so the count
+  /// of wrong PINs is shared by all the PIN screens.
+  final StaffService staffService;
+
   const AppShell({
     super.key,
     required this.databaseService,
     required this.settingsService,
+    required this.staffService,
   });
 
   @override
@@ -44,29 +58,27 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   AppDestination _selected = AppDestination.order;
 
-  /// True after the owner PIN was entered, until Lock.
-  bool _ownerMode = false;
+  /// True after a cashier's session got the owner PIN, until they leave
+  /// the owner-only sections.
+  bool _ownerUnlocked = false;
 
-  /// One service for the whole app, so the count of wrong PINs is shared
-  /// by all the PIN screens (trying Menu, then Reports doesn't reset it).
-  late final OwnerPinService _pinService = OwnerPinService(
-    widget.databaseService,
-  );
-
-  /// Locks owner mode when the app is hidden (home button, switching apps,
-  /// screen off), so an unattended tablet doesn't stay unlocked.
-  ///
   /// Flutter note: AppLifecycleListener calls these functions when the app
   /// changes state, like the browser's `visibilitychange` event.
   late final AppLifecycleListener _lifecycle = AppLifecycleListener(
-    onHide: _lock,
+    onHide: _onHide,
   );
+
+  StaffService get _staff => widget.staffService;
+
+  bool get _ownerMode => _staff.current?.isOwner == true || _ownerUnlocked;
 
   @override
   void initState() {
     super.initState();
     // Reading a `late` field creates it; this starts listening right away.
     _lifecycle;
+    _signedInId = _staff.current?.id;
+    _staff.signedIn.addListener(_onSignedInChanged);
   }
 
   @override
@@ -74,17 +86,76 @@ class _AppShellState extends State<AppShell> {
     // Stop listening when the shell goes away, or Flutter would keep
     // calling a widget that no longer exists.
     _lifecycle.dispose();
+    _staff.signedIn.removeListener(_onSignedInChanged);
     super.dispose();
   }
 
-  void _lock() {
-    if (_ownerMode && mounted) {
-      setState(() => _ownerMode = false);
+  /// The id of who was signed in last time [_onSignedInChanged] ran.
+  String? _signedInId;
+
+  /// Someone signed in or out: owner mode from a cashier's owner PIN never
+  /// carries over to the next person. (A rename also changes `signedIn`,
+  /// but keeps the id, so it changes nothing here.)
+  void _onSignedInChanged() {
+    final id = _staff.current?.id;
+    if (!mounted || id == _signedInId) return;
+    _signedInId = id;
+    setState(() {
+      _ownerUnlocked = false;
+      if (_staff.current == null) {
+        // The next person starts on the Order screen.
+        _selected = AppDestination.order;
+      }
+    });
+  }
+
+  void _onHide() {
+    if (_staff.current?.isOwner == true) {
+      _lock();
+    } else if (_ownerUnlocked && mounted) {
+      setState(() => _ownerUnlocked = false);
     }
+  }
+
+  Future<void> _lock() async {
+    if (!mounted) return;
+    // Close any dialog or pushed screen first, so nothing is left on top
+    // of the lock screen.
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    await _staff.lock();
+  }
+
+  void _select(AppDestination destination) {
+    setState(() {
+      _selected = destination;
+      if (!destination.isOwnerOnly) _ownerUnlocked = false;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
+    // Flutter note: ValueListenableBuilder rebuilds its part of the screen
+    // whenever the ValueNotifier changes (like a computed in Vue).
+    return ValueListenableBuilder<StaffMember?>(
+      valueListenable: _staff.signedIn,
+      builder: (context, signedIn, _) {
+        final locked = signedIn == null;
+        return Stack(
+          children: [
+            // Offstage hides the frame without throwing it away, and
+            // TickerMode pauses its animations while it's hidden.
+            Offstage(
+              offstage: locked,
+              child: TickerMode(enabled: !locked, child: _buildFrame(signedIn)),
+            ),
+            if (locked) LockScreen(staffService: _staff),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildFrame(StaffMember? signedIn) {
     return Scaffold(
       // When the Android keyboard opens (search field), let it cover the
       // bottom of the screen instead of squeezing the whole layout.
@@ -95,11 +166,9 @@ class _AppShellState extends State<AppShell> {
         children: [
           AppNavRail(
             selected: _selected,
-            onSelected: (destination) =>
-                setState(() => _selected = destination),
-            // Lock only does something while owner mode is on. Cashier
-            // PINs and locking the whole app come in phase 9.
-            onLock: _ownerMode ? _lock : null,
+            onSelected: _select,
+            signedIn: signedIn,
+            onLock: _lock,
           ),
           Expanded(
             // Flutter note: IndexedStack builds every child but shows only
@@ -130,7 +199,7 @@ class _AppShellState extends State<AppShell> {
       ),
       AppDestination.history => SalesHistoryScreen(
         databaseService: widget.databaseService,
-        pinService: _pinService,
+        staffService: _staff,
         settingsService: widget.settingsService,
       ),
       AppDestination.menu => _ownerOnly(
@@ -148,7 +217,10 @@ class _AppShellState extends State<AppShell> {
       ),
       AppDestination.settings => _ownerOnly(
         title: 'Settings',
-        page: SettingsScreen(settingsService: widget.settingsService),
+        page: SettingsScreen(
+          settingsService: widget.settingsService,
+          staffService: _staff,
+        ),
       ),
     };
   }
@@ -159,9 +231,9 @@ class _AppShellState extends State<AppShell> {
     return OwnerPinScreen(
       // A key per section, so each PIN screen keeps its own typed digits.
       key: ValueKey('pin-$title'),
-      pinService: _pinService,
+      staffService: _staff,
       title: title,
-      onUnlocked: () => setState(() => _ownerMode = true),
+      onUnlocked: () => setState(() => _ownerUnlocked = true),
     );
   }
 }

@@ -21,7 +21,7 @@ import 'package:pos_flutter/widgets/status_chip.dart';
 /// ```
 /// Order #0024                      [Paid]
 /// Date              Dec 6, 2026 · 10:43 AM
-/// Cashier                                —
+/// Cashier                              Ana
 /// ┌──────────────────────────────────────┐
 /// │ 2× Spanish Latte          ₱360.00     │
 /// │    Large                              │
@@ -110,8 +110,8 @@ class SaleDetailPanel extends StatelessWidget {
                 'Date',
                 '${formatDate(sale.createdAt)} · ${formatTime(sale.createdAt)}',
               ),
-              // Sales don't record a cashier until cashier PINs (phase 9).
-              _infoRow('Cashier', '—'),
+              // Sales from before staff profiles (phase 9) have no cashier.
+              _infoRow('Cashier', sale.cashierName ?? '—'),
               const SizedBox(height: AppSpacing.s16),
               _buildItemsCard(sale),
               const SizedBox(height: AppSpacing.s16),
@@ -302,7 +302,7 @@ class SaleDetailPanel extends StatelessWidget {
             '${formatDate(reversal.createdAt)} · '
                 '${formatTime(reversal.createdAt)}',
           ),
-          _infoRow('By', reversal.actor.label),
+          _infoRow('By', reversal.cashierName ?? reversal.actor.label),
           _infoRow(amountLabel, formatPeso(reversal.amount)),
         ],
       ),

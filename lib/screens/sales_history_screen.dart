@@ -10,7 +10,7 @@ import 'package:pos_flutter/models/sales_history.dart';
 import 'package:pos_flutter/screens/activity_log_screen.dart';
 import 'package:pos_flutter/screens/reverse_sale_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
-import 'package:pos_flutter/services/owner_pin_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_radius.dart';
@@ -46,7 +46,7 @@ class SalesHistoryScreen extends StatefulWidget {
 
   /// The app's one PIN service (from the app shell), so wrong PINs here
   /// count towards the same lockout as on the owner PIN screen.
-  final OwnerPinService pinService;
+  final StaffService staffService;
 
   /// The store details and receipt options, for "View receipt".
   final SettingsService settingsService;
@@ -54,7 +54,7 @@ class SalesHistoryScreen extends StatefulWidget {
   const SalesHistoryScreen({
     super.key,
     required this.databaseService,
-    required this.pinService,
+    required this.staffService,
     required this.settingsService,
   });
 
@@ -284,7 +284,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
 
     final approved = await showOwnerApprovalDialog(
       context: context,
-      pinService: widget.pinService,
+      staffService: widget.staffService,
       explanation:
           'Approve ${type.label.toLowerCase()} of order '
           '$orderNumber · $amount',
@@ -347,7 +347,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   Future<void> _openActivityLog() async {
     final approved = await showOwnerApprovalDialog(
       context: context,
-      pinService: widget.pinService,
+      staffService: widget.staffService,
       explanation: 'The activity log is for the owner only.',
       approving: 'Open activity log',
       submitLabel: 'Open',

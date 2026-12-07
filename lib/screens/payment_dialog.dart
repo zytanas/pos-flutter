@@ -274,7 +274,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
     try {
       final saleId = await widget.databaseService.insertSale(sale);
       // Close the dialog and hand the saved sale back to the order screen.
-      navigator.pop(sale.withId(saleId));
+      // Read it back, so it has what the database added (the cashier's
+      // name for the receipt).
+      final saved = await widget.databaseService.getSale(saleId);
+      navigator.pop(saved ?? sale.withId(saleId));
     } catch (error, stackTrace) {
       debugPrint('Could not save sale: $error\n$stackTrace');
       if (!mounted) return;

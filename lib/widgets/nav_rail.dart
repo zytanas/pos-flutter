@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/models/staff_member.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_radius.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
+import 'package:pos_flutter/widgets/staff_avatar.dart';
 
 /// The main sections of the app, in the order they appear in the rail.
 ///
@@ -21,6 +23,9 @@ enum AppDestination {
 
   final String label;
   final IconData icon;
+
+  /// Menu, Reports and Settings need the owner (or the owner PIN).
+  bool get isOwnerOnly => this == menu || this == reports || this == settings;
 }
 
 /// The white navigation rail on the left of every main screen:
@@ -29,14 +34,17 @@ class AppNavRail extends StatelessWidget {
   final AppDestination selected;
   final ValueChanged<AppDestination> onSelected;
 
-  /// Ends owner mode. Null while owner mode is off, which shows the Lock
-  /// item but makes it do nothing.
+  /// Who is signed in, shown above Lock (their initial and first name).
+  final StaffMember? signedIn;
+
+  /// Signs out and shows the lock screen.
   final VoidCallback? onLock;
 
   const AppNavRail({
     super.key,
     required this.selected,
     required this.onSelected,
+    this.signedIn,
     this.onLock,
   });
 
@@ -98,6 +106,10 @@ class AppNavRail extends StatelessWidget {
         // Spacer takes all the leftover height, pushing Lock to the
         // bottom (like `margin-top: auto` in a CSS flex column).
         const Spacer(),
+        if (signedIn case final member?) ...[
+          _SignedInBadge(member: member),
+          const SizedBox(height: AppSpacing.s8),
+        ],
         _NavItem(
           label: 'Lock',
           icon: Icons.lock_outline,
@@ -105,6 +117,38 @@ class AppNavRail extends StatelessWidget {
           onTap: onLock,
         ),
       ],
+    );
+  }
+}
+
+/// Who is signed in: their initial in a circle, and their name below.
+///
+/// Dart note: `if (signedIn case final member?)` above checks for null and
+/// names the non-null value `member` in one go.
+class _SignedInBadge extends StatelessWidget {
+  final StaffMember member;
+
+  const _SignedInBadge({required this.member});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Signed in: ${member.name}',
+      child: ExcludeSemantics(
+        child: Column(
+          children: [
+            StaffAvatar(name: member.name, isOwner: member.isOwner),
+            const SizedBox(height: AppSpacing.s4),
+            Text(
+              member.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: AppTextStyles.navLabel.copyWith(color: AppColors.ink),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

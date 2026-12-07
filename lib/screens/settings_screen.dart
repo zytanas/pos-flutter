@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/screens/settings/discounts_section.dart';
 import 'package:pos_flutter/screens/settings/receipt_section.dart';
+import 'package:pos_flutter/screens/settings/staff_section.dart';
 import 'package:pos_flutter/screens/settings/store_info_section.dart';
 import 'package:pos_flutter/services/settings_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/widgets/confirm_dialog.dart';
 import 'package:pos_flutter/widgets/settings_nav.dart';
@@ -42,8 +44,13 @@ enum SettingsSection {
 /// another section with unsaved changes asks first.
 class SettingsScreen extends StatefulWidget {
   final SettingsService settingsService;
+  final StaffService staffService;
 
-  const SettingsScreen({super.key, required this.settingsService});
+  const SettingsScreen({
+    super.key,
+    required this.settingsService,
+    required this.staffService,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -137,8 +144,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+      SettingsSection.staff => StaffSection(staffService: widget.staffService),
       // Built in the next steps of phase 9.
-      SettingsSection.staff ||
       SettingsSection.backup ||
       SettingsSection.activityLog ||
       SettingsSection.about => SettingsPage(

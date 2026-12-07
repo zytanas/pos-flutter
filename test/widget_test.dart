@@ -10,13 +10,16 @@ import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
+import 'package:pos_flutter/models/staff_member.dart';
 import 'package:pos_flutter/screens/activity_log_screen.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
-import 'package:pos_flutter/services/owner_pin_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
+import 'package:pos_flutter/utils/pin_hash.dart';
+import 'package:pos_flutter/utils/recovery_code.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/app_text_field.dart';
 import 'package:pos_flutter/widgets/category_list_tile.dart';
@@ -39,6 +42,24 @@ void main() {
 
   /// Made by openApp, from the `db` of the test.
   late SettingsService settings;
+  late StaffService staff;
+
+  /// The staff openApp adds: owner Maria (PIN 2468, recovery code
+  /// AAAA-BBBB-CCCC) and cashier Ana (PIN 1357).
+  late StaffMember maria;
+  late StaffMember ana;
+
+  // PIN hashes are slow on purpose (a third of a second each), so they're
+  // made once for all the tests.
+  late String mariaPinHash;
+  late String anaPinHash;
+  late String recoveryHash;
+
+  setUpAll(() {
+    mariaPinHash = createPinHash('2468');
+    anaPinHash = createPinHash('1357');
+    recoveryHash = createPinHash(normalizeRecoveryCode('AAAA-BBBB-CCCC'));
+  });
 
   setUp(() {
     db = DatabaseService(
@@ -64,7 +85,16 @@ void main() {
 
   /// Opens the app at the 1280x800 tablet size and waits for the menu to
   /// load from the database.
-  Future<void> openApp(WidgetTester tester) async {
+  ///
+  /// The app starts on the lock screen. Unless told otherwise, this adds
+  /// Maria (owner) and Ana (cashier), and signs Ana in, so tests start on
+  /// the Order screen as a cashier. [signInAs]: 'Maria', 'Ana', or null to
+  /// stay on the lock screen. [addStaff] false = a brand new tablet.
+  Future<void> openApp(
+    WidgetTester tester, {
+    String? signInAs = 'Ana',
+    bool addStaff = true,
+  }) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -76,10 +106,47 @@ void main() {
     settings = SettingsService(db);
     await tester.runAsync(() => settings.load());
 
+    staff = StaffService(db);
+    if (addStaff) {
+      await tester.runAsync(() async {
+        maria = await db.insertStaff(
+          name: 'Maria',
+          role: StaffRole.owner,
+          pinHash: mariaPinHash,
+          recoveryHash: recoveryHash,
+          action: AuditAction.ownerPinSet,
+        );
+        ana = await db.insertStaff(
+          name: 'Ana',
+          role: StaffRole.cashier,
+          pinHash: anaPinHash,
+          action: AuditAction.staffAdded,
+        );
+      });
+    }
+    if (signInAs != null) {
+      // A shortcut past the lock screen (signing in for real checks the
+      // slow PIN hash; the lock screen tests do that).
+      final member = signInAs == 'Maria' ? maria : ana;
+      db.signedInStaffId = member.id;
+      staff.signedIn.value = member;
+    }
+
     await tester.pumpWidget(
-      PosApp(databaseService: db, settingsService: settings),
+      PosApp(
+        databaseService: db,
+        settingsService: settings,
+        staffService: staff,
+      ),
     );
-    await pumpUntilFound(tester, find.text('Americano'));
+    await pumpUntilFound(
+      tester,
+      signInAs != null
+          ? find.text('Americano')
+          : addStaff
+          ? find.text("Who's working?")
+          : find.text('Welcome! Set up the owner'),
+    );
   }
 
   /// The "Add to order · ₱…" button in the size/add-on picker.
@@ -231,7 +298,13 @@ void main() {
   /// Types [pin] on the PIN screen's keypad.
   Future<void> typePin(WidgetTester tester, String pin) async {
     for (final digit in pin.split('')) {
-      await tester.tap(find.text(digit));
+      // The last keypad is the one on top (a dialog's, if one is open).
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NumberKeypad).last,
+          matching: find.text(digit),
+        ),
+      );
     }
     await tester.pump();
   }
@@ -239,7 +312,23 @@ void main() {
   AppButton buttonLabelled(WidgetTester tester, String label) =>
       tester.widget<AppButton>(find.widgetWithText(AppButton, label));
 
-  testWidgets('Navigation rail: sections, and the cart survives', (
+  /// The app going to the background (home button, screen off) and back.
+  /// Android goes through these states in this order.
+  Future<void> sendToBackgroundAndBack(WidgetTester tester) async {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+  }
+
+  testWidgets('Navigation rail: sections, Lock, and the cart survives', (
     WidgetTester tester,
   ) async {
     await openApp(tester);
@@ -254,103 +343,203 @@ void main() {
     // The order screen is hidden (but kept alive) meanwhile.
     expect(find.text('Americano'), findsNothing);
 
-    // The owner sections ask for an owner PIN first (none is set yet).
+    // The owner sections ask a cashier for the owner PIN first.
     for (final section in ['Menu', 'Reports', 'Settings']) {
       await goTo(tester, section);
-      expect(find.text('Set an owner PIN'), findsOneWidget);
+      expect(find.text('Enter owner PIN'), findsOneWidget);
       expect(find.textContaining('Coming in phase'), findsNothing);
     }
 
-    // Lock does nothing while owner mode is off.
+    // The rail shows who is signed in. Lock signs out.
+    expect(find.bySemanticsLabel('Signed in: Ana'), findsOneWidget);
     await goTo(tester, 'Lock');
-    expect(find.text('Set an owner PIN'), findsOneWidget);
+    await pumpUntilFound(tester, find.text("Who's working?"));
+    expect(staff.current, isNull);
+    expect(find.text('Americano'), findsNothing);
 
-    // Back to Order: the cart is still there.
-    await goTo(tester, 'Order');
-    expect(find.text('Americano'), findsOneWidget);
+    // Sign in again: wrong PIN first.
+    await tester.tap(find.text('Ana'));
+    await tester.pump();
+    expect(find.text('Hi, Ana'), findsOneWidget);
+    expect(find.text('Forgot PIN?'), findsNothing); // owner only
+    await typePin(tester, '9999');
+    await tester.tap(find.text('Sign in'));
+    await pumpUntilFound(tester, find.text('Wrong PIN. Try again.'));
+    await typePin(tester, '1357');
+    await tester.tap(find.text('Sign in'));
+
+    // Back on the Order screen, with the cart still there.
+    await pumpUntilFound(tester, find.text('Americano'));
     expect(find.text('Charge ₱140.00'), findsOneWidget);
+    expect(staff.current!.name, 'Ana');
   });
 
-  testWidgets('Owner PIN: set it, unlock, lock, wrong PIN, background', (
+  testWidgets('Cashier: owner PIN unlocks, leaving or background locks it', (
     WidgetTester tester,
   ) async {
     await openApp(tester);
     await goTo(tester, 'Menu');
-    expect(find.text('Set an owner PIN'), findsOneWidget);
+    expect(find.text('Enter owner PIN'), findsOneWidget);
 
-    // Next needs at least 4 digits.
-    await typePin(tester, '246');
-    expect(buttonLabelled(tester, 'Next').onPressed, isNull);
-    await typePin(tester, '8');
-    await tester.tap(find.text('Next'));
-    await tester.pump();
-    expect(find.text('Enter the PIN again'), findsOneWidget);
-
-    // A different PIN the second time starts over.
-    await typePin(tester, '1357');
-    await tester.tap(find.text('Save PIN'));
-    await tester.pump();
-    expect(
-      find.text("The PINs didn't match. Choose your PIN again."),
-      findsOneWidget,
-    );
-    expect(find.text('Set an owner PIN'), findsOneWidget);
-
-    // Same PIN twice: saved, and owner mode is on.
-    await typePin(tester, '2468');
-    await tester.tap(find.text('Next'));
-    await tester.pump();
-    await typePin(tester, '2468');
-    await tester.tap(find.text('Save PIN'));
-    await pumpUntilFound(tester, find.text('12 items · drag to reorder'));
-    expect(find.text('Owner mode'), findsOneWidget);
-    final saved = await tester.runAsync(() => db.getSetting('owner_pin_hash'));
-    expect(saved, isNot(contains('2468')));
-
-    // Owner mode opens the other owner sections too.
-    await goTo(tester, 'Reports');
-    expect(find.text('Coming in phase 11'), findsOneWidget);
-
-    // Lock ends it: the PIN is asked for again (no more setup).
-    await goTo(tester, 'Lock');
-    await pumpUntilFound(tester, find.text('Enter owner PIN'));
-    expect(find.text('Owner mode'), findsNothing);
-
-    // A wrong PIN is refused and the dots are emptied.
-    await typePin(tester, '1111');
+    // Unlock needs at least 4 digits; a wrong PIN is refused.
+    await typePin(tester, '111');
+    expect(buttonLabelled(tester, 'Unlock').onPressed, isNull);
+    await typePin(tester, '1');
     await tester.tap(find.text('Unlock'));
     await pumpUntilFound(tester, find.text('Wrong PIN. Try again.'));
     expect(find.bySemanticsLabel('0 digits entered'), findsOneWidget);
 
     await typePin(tester, '2468');
     await tester.tap(find.text('Unlock'));
-    await pumpUntilFound(tester, find.text('Coming in phase 11'));
+    await pumpUntilFound(tester, find.text('12 items · drag to reorder'));
+    expect(find.text('Owner mode'), findsOneWidget);
 
-    // The app going to the background (home button, screen off) locks it.
-    // (Android goes through these states in this order, away and back.)
-    for (final state in [
-      AppLifecycleState.inactive,
-      AppLifecycleState.hidden,
-      AppLifecycleState.paused,
-      AppLifecycleState.hidden,
-      AppLifecycleState.inactive,
-      AppLifecycleState.resumed,
-    ]) {
-      tester.binding.handleAppLifecycleStateChanged(state);
-    }
-    await tester.pump();
+    // Owner mode opens the other owner sections too...
+    await goTo(tester, 'Reports');
+    expect(find.text('Coming in phase 11'), findsOneWidget);
+
+    // ...until the cashier goes back to Order or History.
+    await goTo(tester, 'Order');
+    await goTo(tester, 'Reports');
+    expect(find.text('Enter owner PIN'), findsOneWidget);
+
+    // Going to the background ends it too, but Ana stays signed in.
+    await typePin(tester, '2468');
+    await tester.tap(find.text('Unlock'));
+    await pumpUntilFound(tester, find.text('Coming in phase 11'));
+    // Let the hidden Menu screen finish loading before it's locked again.
+    await pumpUntilFound(tester, find.byType(MenuItemRow, skipOffstage: false));
+    await sendToBackgroundAndBack(tester);
     await pumpUntilFound(tester, find.text('Enter owner PIN'));
-    expect(find.text('Owner mode'), findsNothing);
+    expect(find.text("Who's working?"), findsNothing);
+    expect(staff.current!.name, 'Ana');
   });
 
-  /// Sets the owner PIN 2468 and unlocks Menu management.
-  Future<void> unlockMenu(WidgetTester tester) async {
+  testWidgets('Owner signed in: owner sections open; background locks the '
+      'app', (WidgetTester tester) async {
+    await openApp(tester, signInAs: 'Maria');
+
     await goTo(tester, 'Menu');
+    await pumpUntilFound(tester, find.text('12 items · drag to reorder'));
+    await goTo(tester, 'Order');
+    await goTo(tester, 'Reports');
+    expect(find.text('Coming in phase 11'), findsOneWidget);
+
+    // An unattended tablet never keeps the owner's access.
+    await sendToBackgroundAndBack(tester);
+    await pumpUntilFound(tester, find.text("Who's working?"));
+    expect(staff.current, isNull);
+  });
+
+  testWidgets('First run: set up the owner, write down the code, signed in', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester, signInAs: null, addStaff: false);
+
+    expect(buttonLabelled(tester, 'Next').onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'Maria');
+    await tester.pump();
+    await tester.tap(find.text('Next'));
+    await pumpUntilFound(tester, find.text('Choose your owner PIN'));
+
+    // A different PIN the second time starts over.
+    await typePin(tester, '2468');
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    expect(find.text('Enter the PIN again'), findsOneWidget);
+    await typePin(tester, '1357');
+    await tester.tap(find.text('Save PIN'));
+    await tester.pump();
+    expect(
+      find.text("The PINs didn't match. Choose the PIN again."),
+      findsOneWidget,
+    );
+
     await typePin(tester, '2468');
     await tester.tap(find.text('Next'));
     await tester.pump();
     await typePin(tester, '2468');
     await tester.tap(find.text('Save PIN'));
+    await pumpUntilFound(tester, find.text('Write down your recovery code'));
+
+    // Done only after ticking "I wrote it down".
+    expect(buttonLabelled(tester, 'Done').onPressed, isNull);
+    await tester.tap(find.text('I wrote it down and keep it somewhere safe'));
+    await tester.pump();
+    await tester.tap(find.text('Done'));
+
+    // Signed in as the owner: Menu opens without a PIN.
+    await pumpUntilFound(tester, find.text('Americano'));
+    expect(staff.current!.name, 'Maria');
+    expect(staff.current!.isOwner, isTrue);
+    await goTo(tester, 'Menu');
+    await pumpUntilFound(tester, find.text('12 items · drag to reorder'));
+    final owner = (await tester.runAsync(() => staff.owner()))!;
+    final saved = await tester.runAsync(() => db.getStaffPinHash(owner.id));
+    expect(saved, isNot(contains('2468')));
+  });
+
+  testWidgets('Forgot PIN: the recovery code sets a new owner PIN', (
+    WidgetTester tester,
+  ) async {
+    await openApp(tester, signInAs: null);
+    await tester.tap(find.text('Maria'));
+    await tester.pump();
+    await tester.tap(find.text('Forgot PIN?'));
+    await tester.pumpAndSettle();
+    expect(find.text('Forgot the owner PIN?'), findsOneWidget);
+
+    // A wrong code is refused.
+    await tester.enterText(
+      find.widgetWithText(AppTextField, 'Recovery code'),
+      'ZZZZ-ZZZZ-ZZZZ',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await pumpUntilFound(
+      tester,
+      find.text("That code doesn't match. Check it and try again."),
+    );
+
+    // Small letters and spaces are fine.
+    await tester.enterText(
+      find.widgetWithText(AppTextField, 'Recovery code'),
+      'aaaa bbbb cccc',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await pumpUntilFound(tester, find.text('Choose a new owner PIN'));
+    await typePin(tester, '9999');
+    await tester.tap(find.text('Next'));
+    await tester.pump();
+    await typePin(tester, '9999');
+    await tester.tap(find.text('Save PIN'));
+    await pumpUntilFound(tester, find.text('Write down your recovery code'));
+    await tester.tap(find.text('I wrote it down and keep it somewhere safe'));
+    await tester.pump();
+    await tester.tap(find.text('Done'));
+
+    // Signed in with the new PIN.
+    await pumpUntilFound(tester, find.text('Americano'));
+    expect(staff.current!.name, 'Maria');
+    expect(
+      await tester.runAsync(() => staff.checkOwnerPin('9999')),
+      PinCheckResult.correct,
+    );
+    final log = (await tester.runAsync(
+      () => db.getAuditLog(from: DateTime(2000), to: DateTime(2100)),
+    ))!;
+    expect(log.any((e) => e.action == AuditAction.ownerPinRecovered), isTrue);
+  });
+
+  /// Opens Menu management: with the owner PIN for a cashier, straight
+  /// away for the owner.
+  Future<void> unlockMenu(WidgetTester tester) async {
+    await goTo(tester, 'Menu');
+    if (staff.current?.isOwner != true) {
+      await typePin(tester, '2468');
+      await tester.tap(find.text('Unlock'));
+    }
     await pumpUntilFound(tester, find.textContaining('drag to reorder'));
   }
 
@@ -435,7 +624,9 @@ void main() {
   testWidgets('Edit item panel: edit, discard, add with checks, delete', (
     WidgetTester tester,
   ) async {
-    await openApp(tester);
+    // As the owner: the test visits the Order screen in between, which
+    // would end a cashier's owner mode.
+    await openApp(tester, signInAs: 'Maria');
     await unlockMenu(tester);
 
     /// The panel's text fields, top to bottom: item name, then each
@@ -559,7 +750,8 @@ void main() {
   testWidgets('Categories: add, check names, rename, reorder, delete', (
     WidgetTester tester,
   ) async {
-    await openApp(tester);
+    // As the owner, who stays in owner mode on the Order screen.
+    await openApp(tester, signInAs: 'Maria');
     await unlockMenu(tester);
 
     Finder button(String label) => find.widgetWithText(AppButton, label);
@@ -891,6 +1083,8 @@ void main() {
     expect(lines, contains('TOTAL                     345.00'));
     expect(lines, contains('Cash received             500.00'));
     expect(lines, contains('Change                    155.00'));
+    // Who rang it up (the signed-in cashier).
+    expect(lines, contains('Cashier                      Ana'));
     expect(lines, contains(' THIS IS AN ORDER SLIP, NOT AN'));
   });
 
@@ -1472,8 +1666,8 @@ void main() {
     testWidgets('void and refund: reason, amount, owner PIN, once only', (
       WidgetTester tester,
     ) async {
-      // An owner PIN is set, and two paid orders were made today.
-      await tester.runAsync(() => OwnerPinService(db).setFirstPin('2468'));
+      // Two paid orders were made today. (openApp adds the owner, PIN
+      // 2468, and signs in cashier Ana.)
       final cash = await addSale(tester, DateTime(2026, 12, 7, 9), 50000);
       final gcash = await addSale(
         tester,
@@ -1601,6 +1795,9 @@ void main() {
       final voided = (await tester.runAsync(() => db.getSale(gcash)))!;
       expect(voided.reversal!.type, ReversalType.voidSale);
       expect(voided.reversal!.reason, ReversalReason.duplicateOrder);
+      // Recorded with whoever was signed in.
+      expect(voided.reversal!.cashierName, 'Ana');
+      expect(refunded.reversal!.cashierName, 'Ana');
 
       final log = (await tester.runAsync(
         () => db.getAuditLog(from: DateTime(2000), to: DateTime(2100)),
@@ -1609,7 +1806,8 @@ void main() {
         for (final e in log.reversed) (e.action, e.actor, e.details),
       ];
       expect(oldestFirst, [
-        (AuditAction.ownerPinSet, AuditActor.owner, ''),
+        (AuditAction.ownerPinSet, AuditActor.owner, 'Maria'),
+        (AuditAction.staffAdded, AuditActor.owner, 'Ana'),
         (
           AuditAction.pinFailed,
           AuditActor.cashier,
@@ -1626,35 +1824,6 @@ void main() {
           'Order #2, ₱300.00: Duplicate order',
         ),
       ]);
-    });
-
-    testWidgets('void needs an owner PIN to exist first', (
-      WidgetTester tester,
-    ) async {
-      await addSale(tester, DateTime(2026, 12, 7, 9), 50000);
-      await openApp(tester);
-      await goTo(tester, 'History');
-      await pumpUntilFound(tester, find.text('#0001'));
-      await tester.tap(find.text('#0001'));
-      await pumpUntilFound(tester, find.text('Order #0001'));
-
-      await tester.tap(find.text('Void order'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Wrong item'));
-      await tester.pump();
-      await tester.tap(find.text('Void ₱500.00'));
-      await tester.pumpAndSettle();
-
-      // No way to set one up here, so nobody can approve their own void.
-      await pumpUntilFound(tester, find.text('No owner PIN yet'));
-      expect(find.text('Set an owner PIN'), findsNothing);
-      expect(find.byType(NumberKeypad), findsNothing);
-      await tester.tap(find.bySemanticsLabel('Cancel'));
-      await tester.pumpAndSettle();
-      expect(
-        (await tester.runAsync(() => db.getSale(1)))!.status,
-        SaleStatus.paid,
-      );
     });
 
     testWidgets('activity log: owner PIN, list, date filter', (
@@ -1679,7 +1848,6 @@ void main() {
           actor: AuditActor.owner,
           details: 'Café Latte: Regular ₱140.00 → ₱150.00',
         );
-        await OwnerPinService(db).setFirstPin('2468');
         clock = DateTime(2026, 12, 7, 15);
       });
 
@@ -1721,10 +1889,10 @@ void main() {
         find.text('Café Latte: Regular ₱140.00 → ₱150.00'),
         findsOneWidget,
       );
-      expect(find.text('9:00 AM'), findsNWidgets(2)); // both written at 9
+      expect(find.text('9:00 AM'), findsOneWidget);
       expect(find.text('Item added'), findsNothing); // yesterday's
-      // Newest first: the PIN (9:00 AM, written after the price change)
-      // is above the price change.
+      // Newest first: the owner profile (made by openApp at 3:00 PM) is
+      // above the price change (9:00 AM).
       expect(
         tester.getTopLeft(find.text('Owner PIN created')).dy,
         lessThan(tester.getTopLeft(find.text('Price changed')).dy),
@@ -1745,7 +1913,7 @@ void main() {
       // Monday (Dec 7), so Sunday's entry is last week's.
       await tester.tap(inLog('This week'));
       await pumpUntilFound(tester, find.text('Price changed'));
-      expect(find.text('Dec 7 · 9:00 AM'), findsNWidgets(2));
+      expect(find.text('Dec 7 · 9:00 AM'), findsOneWidget);
       expect(find.text('Item added'), findsNothing);
 
       // Back to Sales history.
@@ -1790,9 +1958,8 @@ void main() {
   });
 
   group('Settings', () {
-    /// Sets the owner PIN 2468, opens Settings and unlocks it.
+    /// Opens Settings as cashier Ana and unlocks it with the owner PIN.
     Future<void> openSettings(WidgetTester tester) async {
-      await tester.runAsync(() => OwnerPinService(db).setFirstPin('2468'));
       await openApp(tester);
       await goTo(tester, 'Settings');
       await typePin(tester, '2468');
@@ -2003,6 +2170,73 @@ void main() {
       expect(sale.discount!.amount, 9857);
       expect(sale.discount!.vatExempt, 3696);
       expect(sale.total, 24643);
+    });
+
+    testWidgets('Staff & PINs: add a cashier, rename, turn off', (
+      WidgetTester tester,
+    ) async {
+      await openSettings(tester);
+      // Not openSection: the list's loading spinner would keep
+      // pumpAndSettle waiting.
+      await tester.tap(navRow('Staff & PINs'));
+      await pumpUntilFound(tester, find.text('Cashier'));
+      expect(find.text('Maria'), findsOneWidget);
+      expect(find.text('Owner'), findsOneWidget);
+      // Maria has a recovery code, so no banner.
+      expect(find.text('Create recovery code'), findsNothing);
+
+      // ----- Add Ben: a name (unique), then a PIN twice -----
+      await tester.tap(find.text('Add cashier'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(AppTextField, 'Name'), 'ana');
+      await tester.pump();
+      await tester.tap(find.text('Next'));
+      await pumpUntilFound(tester, find.text('Ana already has a profile.'));
+      await tester.enterText(find.widgetWithText(AppTextField, 'Name'), 'Ben');
+      await tester.pump();
+      await tester.tap(find.text('Next'));
+      await pumpUntilFound(tester, find.text('Choose a PIN for Ben'));
+      await tester.pumpAndSettle(); // the name dialog finishes closing
+      await typePin(tester, '4321');
+      await tester.tap(find.text('Next'));
+      await tester.pump();
+      await typePin(tester, '4321');
+      await tester.tap(find.text('Save PIN'));
+      await pumpUntilFound(tester, find.text('Ben'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cashier'), findsNWidgets(2));
+
+      // ----- Rename him (the third Rename button) -----
+      await tester.tap(find.text('Rename').at(2));
+      await tester.pumpAndSettle();
+      expect(find.text('Rename Ben'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(AppTextField, 'Name'),
+        'Benjie',
+      );
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      // The list's switch for Benjie shows once the rename is saved.
+      final benjieSwitch = find.byWidgetPredicate(
+        (w) => w is AppSwitch && w.semanticLabel == 'Benjie active',
+      );
+      await pumpUntilFound(tester, benjieSwitch);
+      await tester.pumpAndSettle();
+
+      // ----- Turn him off: he can't sign in any more -----
+      await tester.tap(benjieSwitch);
+      await pumpUntilFound(tester, find.text('Cashier · Inactive'));
+      final benjie = (await tester.runAsync(() => db.getStaff()))!.last;
+      expect(benjie.name, 'Benjie');
+      expect(benjie.isActive, isFalse);
+      expect(
+        (await tester.runAsync(() => staff.activeStaff()))!.map((m) => m.name),
+        ['Maria', 'Ana'],
+      );
+      expect(
+        await tester.runAsync(() => staff.signIn(benjie, '4321')),
+        PinCheckResult.wrong,
+      );
     });
   });
 }

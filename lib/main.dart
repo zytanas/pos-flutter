@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pos_flutter/screens/app_shell.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/theme/app_theme.dart';
 
 // Dart note: `main()` is where every Dart program starts. It is `async` so
@@ -27,7 +28,11 @@ Future<void> main() async {
   await settingsService.load();
 
   runApp(
-    PosApp(databaseService: databaseService, settingsService: settingsService),
+    PosApp(
+      databaseService: databaseService,
+      settingsService: settingsService,
+      staffService: StaffService(databaseService),
+    ),
   );
 }
 
@@ -35,10 +40,14 @@ class PosApp extends StatelessWidget {
   final DatabaseService databaseService;
   final SettingsService settingsService;
 
+  /// Staff profiles and who is signed in. The app starts locked.
+  final StaffService staffService;
+
   const PosApp({
     super.key,
     required this.databaseService,
     required this.settingsService,
+    required this.staffService,
   });
 
   @override
@@ -50,6 +59,7 @@ class PosApp extends StatelessWidget {
       home: AppShell(
         databaseService: databaseService,
         settingsService: settingsService,
+        staffService: staffService,
       ),
     );
   }

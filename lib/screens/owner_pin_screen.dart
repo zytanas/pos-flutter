@@ -1,22 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:pos_flutter/services/owner_pin_service.dart';
+import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/widgets/owner_pin_pad.dart';
 
-/// Shown in place of an owner-only section (Menu, Reports, Settings) until
-/// the owner PIN is entered.
-///
-/// The first time, it asks the owner to choose a 4–6 digit PIN and type it
-/// twice. After that it asks for the PIN. Either way, success calls
-/// [onUnlocked], and the app shell switches on owner mode.
+/// Shown in place of an owner-only section (Menu, Reports, Settings) while
+/// a cashier is signed in, until the owner PIN is entered. Success calls
+/// [onUnlocked], and the app shell switches on owner mode. (When the owner
+/// is signed in, the sections open without it.)
 ///
 /// The keypad and PIN logic live in OwnerPinPad (shared with the approval
 /// dialog for voids and refunds); this screen adds the section title.
 class OwnerPinScreen extends StatelessWidget {
-  final OwnerPinService pinService;
+  final StaffService staffService;
 
   /// The section's title, e.g. "Menu management", shown where the real
   /// page's title will be.
@@ -26,7 +24,7 @@ class OwnerPinScreen extends StatelessWidget {
 
   const OwnerPinScreen({
     super.key,
-    required this.pinService,
+    required this.staffService,
     required this.title,
     required this.onUnlocked,
   });
@@ -48,7 +46,7 @@ class OwnerPinScreen extends StatelessWidget {
                 child: Center(
                   child: SingleChildScrollView(
                     child: OwnerPinPad(
-                      pinService: pinService,
+                      staffService: staffService,
                       explanation: '$title is for the owner only.',
                       onSuccess: onUnlocked,
                     ),

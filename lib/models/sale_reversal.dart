@@ -81,6 +81,14 @@ class SaleReversal {
   final AuditActor actor;
   final DateTime createdAt;
 
+  /// The staff member signed in when it was done (the owner approves with
+  /// the PIN; this is whoever was at the till). Null for voids and refunds
+  /// made before staff profiles existed.
+  final String? cashierId;
+
+  /// Their name, joined from the staff table when loaded.
+  final String? cashierName;
+
   const SaleReversal({
     required this.saleId,
     required this.type,
@@ -89,6 +97,8 @@ class SaleReversal {
     required this.amount,
     required this.actor,
     required this.createdAt,
+    this.cashierId,
+    this.cashierName,
   });
 
   /// The reason for display: "Wrong item", or "Other: card reader down".
@@ -109,6 +119,7 @@ class SaleReversal {
       'amount': amount,
       'actor': actor.dbValue,
       'created_at': createdAt.millisecondsSinceEpoch,
+      'cashier_id': cashierId,
     };
   }
 
@@ -121,6 +132,8 @@ class SaleReversal {
       amount: row['amount'] as int,
       actor: AuditActor.fromDbValue(row['actor'] as String),
       createdAt: DateTime.fromMillisecondsSinceEpoch(row['created_at'] as int),
+      cashierId: row['cashier_id'] as String?,
+      cashierName: row['cashier_name'] as String?,
     );
   }
 }

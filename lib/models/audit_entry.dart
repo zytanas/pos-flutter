@@ -1,9 +1,10 @@
-/// Who did something. Until phase 9 adds cashier PINs there are only two
-/// roles: the owner (proved by the owner PIN) and "cashier", meaning
-/// whoever is using the tablet without owner mode.
+/// The role someone acted in. The owner proves it with the owner PIN
+/// (owner mode, or approving a void); everyone else acts as a cashier.
 ///
-/// A wrong PIN attempt is logged as [cashier]: whoever typed it hadn't
-/// proved they were the owner.
+/// This is the role, not the person: who was signed in is saved
+/// separately (AuditEntry.cashierId), so a void approved by the owner while
+/// Ana is signed in shows both. A wrong PIN is logged as [cashier]: whoever
+/// typed it hadn't proved they were the owner.
 enum AuditActor {
   owner('owner', 'Owner'),
   cashier('cashier', 'Cashier');
@@ -50,7 +51,19 @@ enum AuditAction {
   // Owner PIN
   ownerPinSet('owner_pin_set', 'Owner PIN created'),
   ownerUnlocked('owner_unlocked', 'Owner mode unlocked'),
-  pinFailed('pin_failed', 'Wrong owner PIN'),
+  pinFailed('pin_failed', 'Wrong PIN'),
+  ownerPinChanged('owner_pin_changed', 'Owner PIN changed'),
+  recoveryCodeCreated('recovery_code_created', 'Recovery code created'),
+  ownerPinRecovered('owner_pin_recovered', 'Owner PIN reset with code'),
+
+  // Staff
+  signedIn('signed_in', 'Signed in'),
+  locked('locked', 'Locked'),
+  staffAdded('staff_added', 'Cashier added'),
+  staffRenamed('staff_renamed', 'Staff renamed'),
+  staffDeactivated('staff_deactivated', 'Cashier deactivated'),
+  staffReactivated('staff_reactivated', 'Cashier reactivated'),
+  staffPinReset('staff_pin_reset', 'Cashier PIN reset'),
 
   // Settings (store info, receipt, ...). PINs are never written here.
   settingsChanged('settings_changed', 'Settings changed');
@@ -84,6 +97,15 @@ class AuditEntry {
   /// or null. Kept as text because menu ids are text and sale ids numbers.
   final String? relatedId;
 
+  /// The staff member signed in when it happened, or null for entries
+  /// written before staff profiles existed (and on the lock screen, before
+  /// anyone signed in).
+  final String? cashierId;
+
+  /// That staff member's name, filled in when entries are read (it isn't
+  /// saved in this table). Null when [cashierId] is.
+  final String? cashierName;
+
   const AuditEntry({
     this.id,
     required this.createdAt,
@@ -91,6 +113,8 @@ class AuditEntry {
     required this.action,
     this.details = '',
     this.relatedId,
+    this.cashierId,
+    this.cashierName,
   });
 
   Map<String, Object?> toMap() {
@@ -101,9 +125,11 @@ class AuditEntry {
       'action': action.dbValue,
       'details': details,
       'related_id': relatedId,
+      'cashier_id': cashierId,
     };
   }
 
+  /// [row] may include `cashier_name` (joined from the staff table).
   factory AuditEntry.fromMap(Map<String, Object?> row) {
     return AuditEntry(
       id: row['id'] as int,
@@ -112,6 +138,8 @@ class AuditEntry {
       action: AuditAction.fromDbValue(row['action'] as String),
       details: row['details'] as String,
       relatedId: row['related_id'] as String?,
+      cashierId: row['cashier_id'] as String?,
+      cashierName: row['cashier_name'] as String?,
     );
   }
 }
