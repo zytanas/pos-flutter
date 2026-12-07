@@ -110,6 +110,8 @@ String? describeSettingsChanges(AppSettings before, AppSettings after) {
     );
   }
 
+  onOff('VAT-registered', before.vatRegistered, after.vatRegistered);
+
   if (changes.isEmpty) return null;
   return changes.join('; ');
 }

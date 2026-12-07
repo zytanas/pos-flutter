@@ -63,9 +63,11 @@ class DatabaseService {
   ///   4  phase 6: app_settings (the owner PIN)
   ///   5  phase 8: sale status, sale_reversals (voids and refunds),
   ///               audit_log
+  ///   6  phase 9: discount_vat_exempt on sales (VAT-exempt Senior/PWD
+  ///               discount at VAT-registered stores)
   ///
   /// Public so tests can check an upgraded file ends at this version.
-  static const int version = 5;
+  static const int version = 6;
 
   final DatabaseFactory _factory;
   final String? _customPath;
@@ -301,6 +303,17 @@ class DatabaseService {
       _saleItemsColumnsAddedInV3.join(',\n        ');
   static String get _salesColumnsV5 =>
       _salesColumnsAddedInV5.join(',\n        ');
+  static String get _salesColumnsV6 =>
+      _salesColumnsAddedInV6.join(',\n        ');
+
+  /// Columns added to `sales` in version 6 (phase 9). Every older sale
+  /// with a discount used the flat 20% (VAT exemption didn't exist yet), so
+  /// 0 is correct for all of them.
+  static const List<String> _salesColumnsAddedInV6 = [
+    // centavos: the VAT removed in a Senior/PWD discount; part of
+    // discount_amount, not on top of it
+    'discount_vat_exempt INTEGER NOT NULL DEFAULT 0',
+  ];
 
   // ---------- Creating and upgrading ----------
 
@@ -327,7 +340,8 @@ class DatabaseService {
         subtotal           INTEGER NOT NULL,  -- centavos
         total              INTEGER NOT NULL,  -- centavos, after discount
         $_salesColumnsV2,
-        $_salesColumnsV5
+        $_salesColumnsV5,
+        $_salesColumnsV6
       )
     ''');
 
@@ -443,6 +457,14 @@ class DatabaseService {
       batch.execute(_createAuditLog);
       _indexesAddedInV5.forEach(batch.execute);
       await batch.commit(noResult: true);
+    }
+
+    if (oldVersion < 6) {
+      // One new column on sales. Existing sales get 0 (no VAT exemption),
+      // which is how their discounts were worked out; nothing else changes.
+      for (final column in _salesColumnsAddedInV6) {
+        await db.execute('ALTER TABLE sales ADD COLUMN $column');
+      }
     }
   }
 

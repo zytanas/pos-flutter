@@ -92,11 +92,22 @@ class AppSettings {
   static const String receiptShowAddressKey = 'receipt_show_address';
   static const String receiptShowContactKey = 'receipt_show_contact';
   static const String receiptPaperWidthKey = 'receipt_paper_width';
+  static const String vatRegisteredKey = 'vat_registered';
 
   final StoreInfo store;
   final ReceiptSettings receipt;
 
-  const AppSettings({required this.store, required this.receipt});
+  /// True for a VAT-registered business (Settings → Discounts & VAT). It
+  /// changes the Senior/PWD discount: VAT is removed before the 20% (see
+  /// calculateSeniorPwdDiscount in utils/checkout_math.dart). Off by
+  /// default.
+  final bool vatRegistered;
+
+  const AppSettings({
+    required this.store,
+    required this.receipt,
+    this.vatRegistered = false,
+  });
 
   /// The settings of a new install, before the owner changes anything.
   static const AppSettings defaults = AppSettings(
@@ -104,10 +115,15 @@ class AppSettings {
     receipt: defaultReceiptSettings,
   );
 
-  AppSettings copyWith({StoreInfo? store, ReceiptSettings? receipt}) {
+  AppSettings copyWith({
+    StoreInfo? store,
+    ReceiptSettings? receipt,
+    bool? vatRegistered,
+  }) {
     return AppSettings(
       store: store ?? this.store,
       receipt: receipt ?? this.receipt,
+      vatRegistered: vatRegistered ?? this.vatRegistered,
     );
   }
 
@@ -123,6 +139,7 @@ class AppSettings {
       receiptShowAddressKey: receipt.showAddress ? '1' : '0',
       receiptShowContactKey: receipt.showContact ? '1' : '0',
       receiptPaperWidthKey: receipt.paperWidth.dbValue,
+      vatRegisteredKey: vatRegistered ? '1' : '0',
     };
   }
 
@@ -153,6 +170,10 @@ class AppSettings {
             ? PaperWidth.fromDbValue(map[receiptPaperWidthKey])
             : receipt.paperWidth,
       ),
+      vatRegistered: readBool(
+        vatRegisteredKey,
+        AppSettings.defaults.vatRegistered,
+      ),
     );
   }
 
@@ -160,9 +181,10 @@ class AppSettings {
   bool operator ==(Object other) {
     return other is AppSettings &&
         other.store == store &&
-        other.receipt == receipt;
+        other.receipt == receipt &&
+        other.vatRegistered == vatRegistered;
   }
 
   @override
-  int get hashCode => Object.hash(store, receipt);
+  int get hashCode => Object.hash(store, receipt, vatRegistered);
 }

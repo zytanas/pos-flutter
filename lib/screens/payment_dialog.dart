@@ -34,10 +34,14 @@ const int _maxCashPesoDigits = 7;
 ///
 /// [startWithDiscount] opens it with the Senior/PWD discount already
 /// switched on (the "Add Senior / PWD discount" row on the order screen).
+///
+/// [vatRegistered] comes from Settings → Discounts & VAT and decides how the
+/// Senior/PWD discount is worked out (see calculateSeniorPwdDiscount).
 Future<Sale?> showPaymentDialog({
   required BuildContext context,
   required List<CartItem> cartItems,
   required DatabaseService databaseService,
+  required bool vatRegistered,
   bool startWithDiscount = false,
 }) {
   return showDialog<Sale>(
@@ -46,6 +50,7 @@ Future<Sale?> showPaymentDialog({
     builder: (dialogContext) => PaymentDialog(
       cartItems: cartItems,
       databaseService: databaseService,
+      vatRegistered: vatRegistered,
       startWithDiscount: startWithDiscount,
     ),
   );
@@ -63,10 +68,15 @@ class PaymentDialog extends StatefulWidget {
   /// Whether the Senior/PWD discount switch starts on.
   final bool startWithDiscount;
 
+  /// True for a VAT-registered store: the Senior/PWD discount removes the
+  /// VAT first, then takes 20% off.
+  final bool vatRegistered;
+
   const PaymentDialog({
     super.key,
     required this.cartItems,
     required this.databaseService,
+    this.vatRegistered = false,
     this.startWithDiscount = false,
   });
 
@@ -124,7 +134,15 @@ class _PaymentDialogState extends State<PaymentDialog> {
   int get _subtotal =>
       widget.cartItems.fold(0, (sum, cartItem) => sum + cartItem.lineTotal);
 
-  int get _discountAmount => _discountOn ? calculateDiscount(_subtotal) : 0;
+  /// The Senior/PWD discount as it would be applied (also while it's off,
+  /// so the parts are always at hand).
+  SeniorPwdDiscount get _seniorPwd => calculateSeniorPwdDiscount(
+    _subtotal,
+    vatRegistered: widget.vatRegistered,
+  );
+
+  /// Everything taken off: the VAT exemption (if any) plus the 20%.
+  int get _discountAmount => _discountOn ? _seniorPwd.total : 0;
 
   int get _totalDue => _subtotal - _discountAmount;
 
@@ -233,6 +251,7 @@ class _PaymentDialogState extends State<PaymentDialog> {
         ? Discount(
             type: _discountType,
             amount: _discountAmount,
+            vatExempt: _seniorPwd.vatExempt,
             customerName: _discountNameController.text.trim(),
             idNumber: _discountIdController.text.trim(),
           )
@@ -368,11 +387,24 @@ class _PaymentDialogState extends State<PaymentDialog> {
                   // true, like `v-if` in a Vue template. `...[a, b]` adds
                   // several at once.
                   if (_discountOn) ...[
+                    // VAT-registered stores: the VAT removed comes first,
+                    // on its own line, so the 20% is clearly on the price
+                    // without VAT.
+                    if (_seniorPwd.vatExempt > 0) ...[
+                      const SizedBox(height: AppSpacing.s8),
+                      _buildAmountRow(
+                        'Less VAT ($vatPercent%)',
+                        '−${formatPeso(_seniorPwd.vatExempt)}',
+                        amountStyle: AppTextStyles.item.copyWith(
+                          color: AppColors.success,
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: AppSpacing.s8),
                     _buildAmountRow(
                       '${_discountType.label} discount '
                           '($seniorPwdDiscountPercent%)',
-                      '−${formatPeso(_discountAmount)}',
+                      '−${formatPeso(_seniorPwd.discount)}',
                       amountStyle: AppTextStyles.item.copyWith(
                         color: AppColors.success,
                       ),
@@ -447,8 +479,12 @@ class _PaymentDialogState extends State<PaymentDialog> {
                         style: AppTextStyles.item,
                       ),
                       if (!_discountOn)
-                        const Text(
-                          '$seniorPwdDiscountPercent% off · needs name and ID',
+                        Text(
+                          widget.vatRegistered
+                              ? 'VAT-exempt + $seniorPwdDiscountPercent% off '
+                                    '· needs name and ID'
+                              : '$seniorPwdDiscountPercent% off '
+                                    '· needs name and ID',
                           style: AppTextStyles.caption,
                         ),
                     ],

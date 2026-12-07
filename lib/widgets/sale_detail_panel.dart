@@ -218,11 +218,24 @@ class SaleDetailPanel extends StatelessWidget {
             style: AppTextStyles.body.copyWith(color: AppColors.text2),
           ),
           if (discount != null) ...[
+            // Sales made while the store was VAT-registered also show the
+            // VAT removed, the same breakdown as the receipt.
+            if (discount.vatExempt > 0) ...[
+              const SizedBox(height: AppSpacing.s8),
+              _amountRow(
+                'Less VAT ($vatPercent%)',
+                '−${formatPeso(discount.vatExempt)}',
+                style: AppTextStyles.body.copyWith(color: AppColors.text2),
+                amountStyle: AppTextStyles.body.copyWith(
+                  color: AppColors.success,
+                ),
+              ),
+            ],
             const SizedBox(height: AppSpacing.s8),
             _amountRow(
               '${discount.type.shortLabel} discount '
                   '($seniorPwdDiscountPercent%)',
-              '−${formatPeso(discount.amount)}',
+              '−${formatPeso(discount.percentAmount)}',
               style: AppTextStyles.body.copyWith(color: AppColors.text2),
               amountStyle: AppTextStyles.body.copyWith(
                 color: AppColors.success,

@@ -347,6 +347,69 @@ Future<void> createVersion4Database(String path) async {
   await db.close();
 }
 
+/// Builds a database exactly as version 5 of the app (phase 8) left it: the
+/// version 4 database above, upgraded with the phase 8 SQL, with sale 1
+/// voided and one activity log entry.
+///
+/// Like the other builders, the SQL is copied on purpose and must never
+/// change: it stands for the database already on a customer's tablet.
+Future<void> createVersion5Database(String path) async {
+  await createVersion4Database(path);
+  final db = await databaseFactoryFfi.openDatabase(
+    path,
+    options: OpenDatabaseOptions(
+      version: 5,
+      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      onUpgrade: (db, oldVersion, newVersion) async {
+        for (final sql in [
+          "ALTER TABLE sales ADD COLUMN status TEXT NOT NULL DEFAULT 'paid'",
+          '''CREATE TABLE sale_reversals (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            sale_id    INTEGER NOT NULL UNIQUE REFERENCES sales(id),
+            type       TEXT NOT NULL,
+            reason     TEXT NOT NULL,
+            note       TEXT,
+            amount     INTEGER NOT NULL,
+            actor      TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          )''',
+          '''CREATE TABLE audit_log (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at INTEGER NOT NULL,
+            actor      TEXT NOT NULL,
+            action     TEXT NOT NULL,
+            details    TEXT NOT NULL,
+            related_id TEXT
+          )''',
+          'CREATE INDEX idx_sales_status ON sales(status)',
+          'CREATE INDEX idx_audit_log_created_at ON audit_log(created_at)',
+        ]) {
+          await db.execute(sql);
+        }
+      },
+    ),
+  );
+
+  final voidedAt = DateTime(2026, 12, 5, 15).millisecondsSinceEpoch;
+  await db.update('sales', {'status': 'voided'}, where: 'id = 1');
+  await db.insert('sale_reversals', {
+    'sale_id': 1,
+    'type': 'void',
+    'reason': 'wrong_item',
+    'amount': 25000,
+    'actor': 'owner',
+    'created_at': voidedAt,
+  });
+  await db.insert('audit_log', {
+    'created_at': voidedAt,
+    'actor': 'owner',
+    'action': 'sale_voided',
+    'details': 'Order #0001 · ₱250.00',
+    'related_id': '1',
+  });
+  await db.close();
+}
+
 /// Opens the file without running any upgrade, to look at it directly.
 Future<Database> openRaw(String path) {
   return databaseFactoryFfi.openDatabase(
@@ -1169,6 +1232,93 @@ void main() {
         upgraded,
         contains('sale_reversals.sale_id -> sales.id on delete NO ACTION'),
       );
+    });
+  });
+
+  group('upgrade from version 5', () {
+    test('keeps sales, voids, the log and the PIN; old discounts have no '
+        'VAT part', () async {
+      await createVersion5Database(dbPath);
+      final db = openDb();
+
+      // The voided sale is still voided, with its void record.
+      final voided = (await db.getSale(1))!;
+      expect(voided.status, SaleStatus.voided);
+      expect(voided.reversal!.reason, ReversalReason.wrongItem);
+      expect(voided.items.single.addOns.single.name, 'Pearls');
+
+      // The old flat-20% discount is unchanged and has no VAT part.
+      final discounted = (await db.getSale(2))!;
+      expect(discounted.status, SaleStatus.paid);
+      expect(discounted.discount!.amount, 1800);
+      expect(discounted.discount!.vatExempt, 0);
+      expect(discounted.discount!.percentAmount, 1800);
+      expect(discounted.total, 7200);
+
+      // The activity log and owner PIN are kept.
+      final log = await db.getAuditLog(
+        from: DateTime(2000),
+        to: DateTime(2100),
+      );
+      expect(log.single.action, AuditAction.saleVoided);
+      expect(
+        await db.getSetting('owner_pin_hash'),
+        'pbkdf2-sha256\$stored-hash',
+      );
+
+      // A new VAT-exempt discount is saved with its VAT part, and the
+      // numbering continues.
+      final newId = await db.insertSale(
+        Sale(
+          createdAt: DateTime(2026, 12, 7, 9),
+          subtotal: 10000,
+          total: 7143,
+          items: const [
+            SaleItem(
+              menuItemId: 'item-wintermelon',
+              name: 'Wintermelon',
+              unitPrice: 10000,
+              quantity: 1,
+            ),
+          ],
+          payment: const Payment.cash(cashReceived: 10000, changeAmount: 2857),
+          discount: const Discount(
+            type: DiscountType.pwd,
+            amount: 2857,
+            vatExempt: 1071,
+            customerName: 'Juan Dela Cruz',
+            idNumber: 'PWD-77',
+          ),
+        ),
+      );
+      expect(newId, 3);
+      final saved = (await db.getSale(3))!.discount!;
+      expect(saved.vatExempt, 1071);
+      expect(saved.percentAmount, 1786);
+      await db.close();
+
+      final raw = await openRaw(dbPath);
+      expect(await raw.getVersion(), DatabaseService.version);
+      await raw.close();
+    });
+
+    test('ends with the same table layout as a fresh install', () async {
+      await createVersion5Database(dbPath);
+      final db = openDb();
+      await db.getMenu();
+      await db.close();
+      final upgraded = await schema(dbPath);
+
+      final freshPath = '${tempDir.path}${Platform.pathSeparator}fresh.db';
+      final fresh = DatabaseService(
+        factory: databaseFactoryFfi,
+        path: freshPath,
+      );
+      await fresh.getMenu();
+      await fresh.close();
+
+      expect(upgraded, await schema(freshPath));
+      expect(upgraded, contains('sales.discount_vat_exempt INTEGER 1 0 pk0'));
     });
   });
 

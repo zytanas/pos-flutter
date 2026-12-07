@@ -149,6 +149,13 @@ class _ReceiptSectionState extends State<ReceiptSection> {
                       ],
                       onChanged: (_) => _edit(() {}),
                     ),
+                    const SizedBox(height: AppSpacing.s8),
+                    Text(
+                      'Prints under "This is an order slip, not an official '
+                      'receipt". That line always prints and can\'t be '
+                      'turned off.',
+                      style: AppTextStyles.caption,
+                    ),
                     const SizedBox(height: AppSpacing.s24),
                     Text('Print on receipt', style: AppTextStyles.label),
                     SettingsSwitchRow(

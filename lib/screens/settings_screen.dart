@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/screens/settings/discounts_section.dart';
 import 'package:pos_flutter/screens/settings/receipt_section.dart';
 import 'package:pos_flutter/screens/settings/store_info_section.dart';
 import 'package:pos_flutter/services/settings_service.dart';
@@ -119,6 +120,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         settingsService: widget.settingsService,
         onUnsavedChanged: _onUnsavedChanged,
       ),
+      SettingsSection.discounts => DiscountsSection(
+        settingsService: widget.settingsService,
+        onUnsavedChanged: _onUnsavedChanged,
+      ),
       SettingsSection.printer => const SettingsPage(
         title: 'Printer',
         subtitle: 'Bluetooth and USB receipt printers.',
@@ -133,7 +138,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
       // Built in the next steps of phase 9.
-      SettingsSection.discounts ||
       SettingsSection.staff ||
       SettingsSection.backup ||
       SettingsSection.activityLog ||

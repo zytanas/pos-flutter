@@ -24,24 +24,40 @@ enum DiscountType {
 class Discount {
   final DiscountType type;
 
-  /// The amount taken off, in centavos (already rounded).
-  /// Use `calculateDiscount()` from utils/checkout_math.dart to work it out.
+  /// Everything taken off the subtotal, in centavos (already rounded): the
+  /// VAT exemption ([vatExempt]) plus the 20% itself ([percentAmount]).
+  /// Use `calculateSeniorPwdDiscount()` from utils/checkout_math.dart to
+  /// work it out.
   final int amount;
+
+  /// The part of [amount] that is VAT removed (VAT-registered stores only).
+  /// 0 for a flat 20% discount, and for every sale saved before database
+  /// version 6.
+  ///
+  /// Saved with the sale, so a receipt reprinted later shows the same
+  /// breakdown even if the owner changes the VAT setting in between.
+  final int vatExempt;
+
   final String customerName;
   final String idNumber;
 
   const Discount({
     required this.type,
     required this.amount,
+    this.vatExempt = 0,
     required this.customerName,
     required this.idNumber,
   });
+
+  /// The 20% part of [amount], without the VAT exemption.
+  int get percentAmount => amount - vatExempt;
 
   /// The discount columns of a `sales` row.
   Map<String, Object?> toMap() {
     return {
       'discount_type': type.dbValue,
       'discount_amount': amount,
+      'discount_vat_exempt': vatExempt,
       'discount_name': customerName,
       'discount_id_number': idNumber,
     };
@@ -56,6 +72,9 @@ class Discount {
     return Discount(
       type: DiscountType.fromDbValue(typeValue),
       amount: row['discount_amount'] as int,
+      // `?? 0`: rows read without this column (it's always there from
+      // database version 6) count as having no VAT exemption.
+      vatExempt: row['discount_vat_exempt'] as int? ?? 0,
       customerName: row['discount_name'] as String,
       idNumber: row['discount_id_number'] as String,
     );

@@ -25,6 +25,7 @@ const kapeKanto = AppSettings(
     showContact: true,
     paperWidth: PaperWidth.mm80,
   ),
+  vatRegistered: true,
 );
 
 void main() {
@@ -34,12 +35,15 @@ void main() {
       expect(AppSettings.defaults.store, defaultStoreInfo);
       expect(AppSettings.defaults.receipt.paperWidth, PaperWidth.mm58);
       expect(AppSettings.defaults.receipt.showAddress, isTrue);
+      // VAT-registered is off until the owner turns it on.
+      expect(AppSettings.defaults.vatRegistered, isFalse);
     });
 
     test('toMap and fromMap give back the same settings', () {
       final map = kapeKanto.toMap();
       expect(map[AppSettings.receiptShowAddressKey], '0');
       expect(map[AppSettings.receiptPaperWidthKey], '80');
+      expect(map[AppSettings.vatRegisteredKey], '1');
       expect(AppSettings.fromMap(map), kapeKanto);
     });
 
@@ -89,13 +93,15 @@ void main() {
           showAddress: true,
           paperWidth: PaperWidth.mm58,
         ),
+        vatRegistered: false,
       );
       expect(
         describeSettingsChanges(kapeKanto, after),
         'Store name: "Kape Kanto" → "Kape Kanto 2"; '
         'TIN: "123-456-789-000" → ""; '
         'Show address: off → on; '
-        'Paper width: 80mm → 58mm',
+        'Paper width: 80mm → 58mm; '
+        'VAT-registered: on → off',
       );
     });
   });

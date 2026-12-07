@@ -317,6 +317,7 @@ class _OrderScreenState extends State<OrderScreen> {
       context: context,
       cartItems: _cartItems,
       databaseService: widget.databaseService,
+      vatRegistered: widget.settingsService.current.vatRegistered,
       startWithDiscount: withDiscount,
     );
     if (savedSale == null || !mounted) return;

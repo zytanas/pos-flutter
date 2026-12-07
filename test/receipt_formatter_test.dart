@@ -110,6 +110,38 @@ void main() {
       expectFitsPaper(lines);
     });
 
+    test('VAT-exempt Senior Citizen discount: VAT line, then the 20%', () {
+      // ₱345.00 at a VAT-registered store (see checkout_math_test.dart):
+      // VAT ₱36.96, 20% ₱61.61, ₱98.57 off in all, customer pays ₱246.43.
+      final lines = format(
+        saleOf(
+          [item('Café Latte', 14000, 2), item('Ensaymada', 6500, 1)],
+          payment: const Payment.gcash(),
+          discount: const Discount(
+            type: DiscountType.seniorCitizen,
+            amount: 9857,
+            vatExempt: 3696,
+            customerName: 'Lola Remedios',
+            idNumber: 'SC-12345',
+          ),
+        ),
+      );
+
+      final fromSubtotal = lines.sublist(
+        lines.indexOf('Subtotal                  345.00'),
+      );
+      expect(fromSubtotal.take(7), [
+        'Subtotal                  345.00',
+        'Less VAT 12%              -36.96',
+        'Senior Citizen Disc.      -61.61',
+        '  Name: Lola Remedios',
+        '  ID No.: SC-12345',
+        '================================',
+        'TOTAL                     246.43',
+      ]);
+      expectFitsPaper(lines);
+    });
+
     test('Senior Citizen discount with GCash', () {
       final lines = format(
         saleOf(
@@ -494,6 +526,26 @@ void main() {
         '',
         '           ORDER SLIP',
       ]);
+    });
+
+    test('the order slip notice always prints, whatever the settings', () {
+      // Everything that can be turned off or emptied, on both widths.
+      for (final width in PaperWidth.values) {
+        final bare = settings.copyWith(
+          store: store.copyWith(address: '', contact: '', tin: ''),
+          receipt: ReceiptSettings(
+            footer: '',
+            showAddress: false,
+            showContact: false,
+            paperWidth: width,
+          ),
+        );
+        final text = formatReceipt(sale, bare);
+        expect(
+          text.replaceAll(RegExp(r'\s+'), ' '),
+          contains(Receipt.orderSlipNotice),
+        );
+      }
     });
 
     test('the footer message is the last line', () {

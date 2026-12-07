@@ -1948,5 +1948,61 @@ void main() {
       expect(find.text('Receipt preview · 80mm'), findsOneWidget);
       expect(preview(tester), contains('-' * 48));
     });
+
+    testWidgets('Discounts & VAT: example, save, then a VAT-exempt sale', (
+      WidgetTester tester,
+    ) async {
+      await openSettings(tester);
+      await openSection(tester, 'Discounts & VAT');
+
+      // Off by default: a flat 20% (₱100.00 → ₱80.00).
+      expect(find.text('Confirm VAT rules with your accountant.'), findsOne);
+      expect(find.text('−₱20.00'), findsOneWidget);
+      expect(find.text('₱80.00'), findsOneWidget);
+      expect(find.text('Less VAT (12%)'), findsNothing);
+
+      // On: VAT out first, then 20% (₱100.00 → ₱71.43), before saving.
+      await tester.tap(find.text('VAT-registered business'));
+      await tester.pump();
+      expect(find.text('Less VAT (12%)'), findsOneWidget);
+      expect(find.text('−₱10.71'), findsOneWidget);
+      expect(find.text('−₱17.86'), findsOneWidget);
+      expect(find.text('₱71.43'), findsOneWidget);
+      expect(settings.current.vatRegistered, isFalse);
+
+      await save(tester, 'Discount settings saved.');
+      expect(settings.current.vatRegistered, isTrue);
+      final log = await tester.runAsync(
+        () => db.getAuditLog(from: DateTime(2000), to: DateTime(2100)),
+      );
+      expect(log!.map((e) => e.details), contains('VAT-registered: off → on'));
+
+      // A Senior discount on ₱345.00 is now VAT-exempt:
+      // VAT ₱36.96, 20% ₱61.61, customer pays ₱246.43.
+      await goTo(tester, 'Order');
+      await addOrderAndCharge(tester);
+      await tester.tap(find.text('Senior / PWD discount'));
+      await tester.pump();
+      expect(inDialog('Less VAT (12%)'), findsOneWidget);
+      expect(inDialog('−₱36.96'), findsOneWidget);
+      expect(inDialog('−₱61.61'), findsOneWidget);
+      expect(inDialog('₱246.43'), findsOneWidget);
+
+      await tester.tap(find.text('GCash'));
+      await tester.pump();
+      await tester.enterText(field('Customer name'), 'Lola Remedios');
+      await tester.enterText(field('Senior Citizen ID number'), 'SC-12345');
+      await tester.pump();
+      await tester.tap(confirmButton());
+      await pumpUntilFound(tester, find.text('Order #1 complete'));
+      expect(preview(tester), contains('Less VAT 12%              -36.96'));
+      expect(preview(tester), contains('Senior Citizen Disc.      -61.61'));
+
+      final sale = (await tester.runAsync(() => db.getSale(1)))!;
+      expect(sale.subtotal, 34500);
+      expect(sale.discount!.amount, 9857);
+      expect(sale.discount!.vatExempt, 3696);
+      expect(sale.total, 24643);
+    });
   });
 }

@@ -2,6 +2,7 @@ import 'package:pos_flutter/models/app_settings.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/receipt.dart';
 import 'package:pos_flutter/models/sale.dart';
+import 'package:pos_flutter/utils/checkout_math.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/utils/date_time_format.dart';
 
@@ -60,6 +61,18 @@ String formatReceipt(Sale sale, AppSettings settings) {
 ///   Name: Lola Remedios
 ///   ID No.: SC-12345
 /// ```
+///
+/// At a VAT-registered store the VAT removed gets its own line first, and
+/// the discount line shows only the 20%:
+///
+/// ```
+/// Less VAT 12%              -36.96
+/// Senior Citizen Disc.      -61.61
+/// ```
+///
+/// "THIS IS AN ORDER SLIP, NOT AN OFFICIAL RECEIPT" always prints: there is
+/// no setting to turn it off, because these slips are not BIR receipts.
+/// The owner's footer message comes after it.
 ///
 /// For GCash, "Cash received" and "Change" are replaced by the reference
 /// number, if the cashier entered one: `GCash Ref. No.        1029384756`.
@@ -132,10 +145,18 @@ class ReceiptFormatter {
 
     final discount = receipt.discount;
     if (discount != null) {
+      if (discount.vatExempt > 0) {
+        lines.addAll(
+          _leftRight(
+            'Less VAT $vatPercent%',
+            formatAmount(-discount.vatExempt),
+          ),
+        );
+      }
       lines.addAll(
         _leftRight(
           '${discount.type.label} Disc.',
-          formatAmount(-discount.amount),
+          formatAmount(-discount.percentAmount),
         ),
       );
       lines.addAll(_indented('Name: ${discount.customerName}'));
@@ -177,6 +198,8 @@ class ReceiptFormatter {
     }
 
     // ----- Footer -----
+    // Always printed, whatever the settings: these slips are not official
+    // (BIR) receipts. Only the message under it comes from Settings.
     lines.addAll(_centered(Receipt.orderSlipNotice));
     lines.add('');
     lines.addAll(_centered(receipt.footer));
