@@ -77,7 +77,13 @@ class OwnerPinService {
   }
 
   /// Checks [pin] against the saved owner PIN.
-  Future<PinCheckResult> check(String pin) async {
+  ///
+  /// [approving] says what the PIN is for when it approves one action
+  /// instead of unlocking owner mode, e.g. "Void order #0024". Then a
+  /// correct PIN is not logged as "Owner mode unlocked" (the approved
+  /// action logs itself), and wrong PINs say what they were trying to
+  /// approve.
+  Future<PinCheckResult> check(String pin, {String? approving}) async {
     if (lockoutRemaining != null) return PinCheckResult.lockedOut;
 
     final stored = await _database.getSetting(_settingKey);
@@ -89,15 +95,18 @@ class OwnerPinService {
     if (ok) {
       _wrongAttempts = 0;
       _lockedUntil = null;
-      await _database.addAuditEntry(
-        AuditAction.ownerUnlocked,
-        actor: AuditActor.owner,
-      );
+      if (approving == null) {
+        await _database.addAuditEntry(
+          AuditAction.ownerUnlocked,
+          actor: AuditActor.owner,
+        );
+      }
       return PinCheckResult.correct;
     }
 
     _wrongAttempts++;
     var details = 'Attempt $_wrongAttempts of $maxAttempts';
+    if (approving != null) details = '$approving: $details';
     if (_wrongAttempts >= maxAttempts) {
       _wrongAttempts = 0;
       _lockedUntil = _clock().add(lockoutDuration);

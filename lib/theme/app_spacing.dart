@@ -100,6 +100,9 @@ class AppSizes {
   /// The order detail panel on the right of Sales history.
   static const double saleDetailPanelWidth = 360;
 
+  /// The Void / Refund dialog (reason picker and amount).
+  static const double reverseDialogWidth = 520;
+
   /// The owner PIN screen: the keypad column, and each PIN dot.
   static const double pinPadWidth = 320;
   static const double pinDot = 14;

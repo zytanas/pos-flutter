@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:pos_flutter/main.dart';
+import 'package:pos_flutter/models/audit_entry.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
@@ -11,6 +12,7 @@ import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
+import 'package:pos_flutter/services/owner_pin_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/app_text_field.dart';
@@ -1396,11 +1398,12 @@ void main() {
         ),
       );
 
-      // Refund and Void are shown but not wired up until the next step.
+      // Refund and Void are there for a paid order (see the void and
+      // refund test for what they do).
       AppButton button(String label) =>
           tester.widget<AppButton>(find.widgetWithText(AppButton, label));
-      expect(button('Refund').onPressed, isNull);
-      expect(button('Void order').onPressed, isNull);
+      expect(button('Refund').onPressed, isNotNull);
+      expect(button('Void order').onPressed, isNotNull);
       expect(
         find.text('Void and refund need the owner PIN and a reason.'),
         findsOneWidget,
@@ -1452,6 +1455,194 @@ void main() {
       );
       await pumpUntilFound(tester, find.text('Cash returned'));
       expect(find.text('Customer changed mind'), findsOneWidget);
+    });
+
+    testWidgets('void and refund: reason, amount, owner PIN, once only', (
+      WidgetTester tester,
+    ) async {
+      // An owner PIN is set, and two paid orders were made today.
+      await tester.runAsync(() => OwnerPinService(db).setFirstPin('2468'));
+      final cash = await addSale(tester, DateTime(2026, 12, 7, 9), 50000);
+      final gcash = await addSale(
+        tester,
+        DateTime(2026, 12, 7, 10),
+        30000,
+        method: PaymentMethod.gcash,
+      );
+
+      /// Types on the PIN keypad only (digits also appear in the table).
+      Future<void> typeOnKeypad(String pin) async {
+        for (final digit in pin.split('')) {
+          await tester.tap(
+            find.descendant(
+              of: find.byType(NumberKeypad),
+              matching: find.text(digit),
+            ),
+          );
+        }
+        await tester.pump();
+      }
+
+      AppButton button(String label) =>
+          tester.widget<AppButton>(find.widgetWithText(AppButton, label));
+
+      await openApp(tester);
+      await goTo(tester, 'History');
+      await pumpUntilFound(tester, find.text('#0001'));
+      expect(find.text('Today · 2 orders · ₱800.00'), findsOneWidget);
+
+      // ----- Refund the cash order -----
+      await tester.tap(find.text('#0001'));
+      await pumpUntilFound(tester, find.text('Order #0001'));
+      await tester.tap(find.text('Refund'));
+      await tester.pumpAndSettle();
+      expect(find.text('Refund order #0001'), findsOneWidget);
+      expect(find.text('Return ₱500.00 to the customer'), findsOneWidget);
+
+      // A reason is needed; "Other" also needs a note.
+      expect(button('Refund ₱500.00').onPressed, isNull);
+      await tester.tap(find.text('Other'));
+      await tester.pump();
+      expect(button('Refund ₱500.00').onPressed, isNull);
+      await tester.enterText(
+        find.widgetWithText(AppTextField, 'What happened?'),
+        'Drink was too sweet',
+      );
+      await tester.pump();
+      expect(button('Refund ₱500.00').onPressed, isNotNull);
+      await tester.tap(find.text('Refund ₱500.00'));
+      await tester.pumpAndSettle();
+
+      // The owner PIN approves it. A wrong PIN is refused.
+      await pumpUntilFound(tester, find.text('Enter owner PIN'));
+      expect(
+        find.text('Approve refund of order #0001 · ₱500.00'),
+        findsOneWidget,
+      );
+      await typeOnKeypad('1111');
+      await tester.tap(find.text('Approve'));
+      await pumpUntilFound(tester, find.text('Wrong PIN. Try again.'));
+      expect(
+        (await tester.runAsync(() => db.getSale(cash)))!.status,
+        SaleStatus.paid,
+      );
+      await typeOnKeypad('2468');
+      await tester.tap(find.text('Approve'));
+      await pumpUntilFound(tester, find.text('Cash returned'));
+
+      expect(
+        find.text('Order #0001 refunded. Return ₱500.00 to the customer.'),
+        findsOneWidget,
+      );
+      expect(find.text('Other: Drink was too sweet'), findsOneWidget);
+      // Once only: no more Refund / Void for this order.
+      expect(find.text('Void order'), findsNothing);
+      await pumpUntilFound(
+        tester,
+        find.text('Today · 1 order · ₱300.00 · 1 refunded'),
+      );
+
+      // ----- Void the GCash order: cancelling changes nothing -----
+      await tester.tap(find.text('#0002'));
+      await pumpUntilFound(tester, find.text('Order #0002'));
+      await tester.tap(find.text('Void order'));
+      await tester.pumpAndSettle();
+      expect(find.text('₱300.00 will be voided'), findsOneWidget);
+      await tester.tap(find.text('Duplicate order'));
+      await tester.pump();
+      await tester.tap(find.text('Void ₱300.00'));
+      await tester.pumpAndSettle();
+      await pumpUntilFound(tester, find.text('Enter owner PIN'));
+      // Closing the PIN dialog cancels.
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter owner PIN'), findsNothing);
+      expect(
+        (await tester.runAsync(() => db.getSale(gcash)))!.status,
+        SaleStatus.paid,
+      );
+
+      // Now for real.
+      await tester.tap(find.text('Void order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Duplicate order'));
+      await tester.pump();
+      await tester.tap(find.text('Void ₱300.00'));
+      await tester.pumpAndSettle();
+      await pumpUntilFound(tester, find.text('Enter owner PIN'));
+      await typeOnKeypad('2468');
+      await tester.tap(find.text('Approve'));
+      await pumpUntilFound(tester, find.text('Amount voided'));
+      expect(find.text('Order #0002 voided.'), findsOneWidget);
+      await pumpUntilFound(
+        tester,
+        find.text('Today · 0 orders · ₱0.00 · 1 voided · 1 refunded'),
+      );
+
+      // ----- What was saved -----
+      final refunded = (await tester.runAsync(() => db.getSale(cash)))!;
+      expect(refunded.status, SaleStatus.refunded);
+      expect(refunded.reversal!.reason, ReversalReason.other);
+      expect(refunded.reversal!.note, 'Drink was too sweet');
+      expect(refunded.reversal!.amount, 50000);
+      expect(refunded.total, 50000); // the sale itself is unchanged
+      final voided = (await tester.runAsync(() => db.getSale(gcash)))!;
+      expect(voided.reversal!.type, ReversalType.voidSale);
+      expect(voided.reversal!.reason, ReversalReason.duplicateOrder);
+
+      final log = (await tester.runAsync(
+        () => db.getAuditLog(from: DateTime(2000), to: DateTime(2100)),
+      ))!;
+      final oldestFirst = [
+        for (final e in log.reversed) (e.action, e.actor, e.details),
+      ];
+      expect(oldestFirst, [
+        (AuditAction.ownerPinSet, AuditActor.owner, ''),
+        (
+          AuditAction.pinFailed,
+          AuditActor.cashier,
+          'Refund order #0001: Attempt 1 of 5',
+        ),
+        (
+          AuditAction.saleRefunded,
+          AuditActor.owner,
+          'Order #1, ₱500.00: Other: Drink was too sweet',
+        ),
+        (
+          AuditAction.saleVoided,
+          AuditActor.owner,
+          'Order #2, ₱300.00: Duplicate order',
+        ),
+      ]);
+    });
+
+    testWidgets('void needs an owner PIN to exist first', (
+      WidgetTester tester,
+    ) async {
+      await addSale(tester, DateTime(2026, 12, 7, 9), 50000);
+      await openApp(tester);
+      await goTo(tester, 'History');
+      await pumpUntilFound(tester, find.text('#0001'));
+      await tester.tap(find.text('#0001'));
+      await pumpUntilFound(tester, find.text('Order #0001'));
+
+      await tester.tap(find.text('Void order'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Wrong item'));
+      await tester.pump();
+      await tester.tap(find.text('Void ₱500.00'));
+      await tester.pumpAndSettle();
+
+      // No way to set one up here, so nobody can approve their own void.
+      await pumpUntilFound(tester, find.text('No owner PIN yet'));
+      expect(find.text('Set an owner PIN'), findsNothing);
+      expect(find.byType(NumberKeypad), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(
+        (await tester.runAsync(() => db.getSale(1)))!.status,
+        SaleStatus.paid,
+      );
     });
 
     testWidgets('loads more orders while scrolling', (

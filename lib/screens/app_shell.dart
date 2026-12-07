@@ -119,6 +119,7 @@ class _AppShellState extends State<AppShell> {
       ),
       AppDestination.history => SalesHistoryScreen(
         databaseService: widget.databaseService,
+        pinService: _pinService,
       ),
       AppDestination.menu => _ownerOnly(
         title: 'Menu management',

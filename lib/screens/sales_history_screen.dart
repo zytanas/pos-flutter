@@ -4,8 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
+import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/models/sales_history.dart';
+import 'package:pos_flutter/screens/reverse_sale_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
+import 'package:pos_flutter/services/owner_pin_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_radius.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
@@ -13,7 +16,9 @@ import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/utils/date_range.dart';
 import 'package:pos_flutter/utils/date_time_format.dart';
+import 'package:pos_flutter/utils/order_number.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
+import 'package:pos_flutter/widgets/owner_approval_dialog.dart';
 import 'package:pos_flutter/widgets/receipt_preview_dialog.dart';
 import 'package:pos_flutter/widgets/sale_detail_panel.dart';
 import 'package:pos_flutter/widgets/sales_table.dart';
@@ -51,7 +56,15 @@ enum DatePreset {
 class SalesHistoryScreen extends StatefulWidget {
   final DatabaseService databaseService;
 
-  const SalesHistoryScreen({super.key, required this.databaseService});
+  /// The app's one PIN service (from the app shell), so wrong PINs here
+  /// count towards the same lockout as on the owner PIN screen.
+  final OwnerPinService pinService;
+
+  const SalesHistoryScreen({
+    super.key,
+    required this.databaseService,
+    required this.pinService,
+  });
 
   @override
   State<SalesHistoryScreen> createState() => _SalesHistoryScreenState();
@@ -264,6 +277,73 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     showReceiptPreviewDialog(context, sale);
   }
 
+  // ---------- Void and refund ----------
+
+  /// Voids or refunds the open order, in three steps:
+  ///   1. pick a reason and confirm the amount (ReverseSaleDialog),
+  ///   2. the owner approves with the PIN (showOwnerApprovalDialog),
+  ///   3. save (DatabaseService.reverseSale, which also writes the
+  ///      activity log).
+  /// Cancelling step 1 or 2 changes nothing.
+  Future<void> _reverse(ReversalType type) async {
+    final sale = _selectedSale;
+    if (sale == null || sale.status != SaleStatus.paid) return;
+    final saleId = sale.id!;
+    final orderNumber = formatOrderNumber(saleId);
+    final amount = formatPeso(sale.total);
+
+    final choice = await showReverseSaleDialog(
+      context: context,
+      sale: sale,
+      type: type,
+    );
+    if (choice == null || !mounted) return;
+
+    final approved = await showOwnerApprovalDialog(
+      context: context,
+      pinService: widget.pinService,
+      explanation:
+          'Approve ${type.label.toLowerCase()} of order '
+          '$orderNumber · $amount',
+      approving: '${type.label} order $orderNumber',
+    );
+    if (!approved || !mounted) return;
+
+    try {
+      await _db.reverseSale(
+        saleId: saleId,
+        type: type,
+        reason: choice.reason,
+        note: choice.note,
+      );
+    } on StateError catch (error) {
+      // E.g. voided on another screen in the meantime.
+      debugPrint('Could not ${type.label} #$saleId: $error');
+      _showMessage(
+        'Order $orderNumber was already voided or refunded. '
+        'Nothing was changed.',
+      );
+      _loadDetail(saleId);
+      return;
+    } catch (error, stackTrace) {
+      debugPrint('Could not ${type.label} #$saleId: $error\n$stackTrace');
+      _showMessage('Could not save. Nothing was changed. Try again.');
+      return;
+    }
+
+    // The list and the panel reload by themselves (salesRevision).
+    final isCashRefund =
+        type == ReversalType.refund &&
+        sale.payment?.method != PaymentMethod.gcash;
+    _showMessage(
+      type == ReversalType.voidSale
+          ? 'Order $orderNumber voided.'
+          : isCashRefund
+          ? 'Order $orderNumber refunded. Return $amount to the customer.'
+          : 'Order $orderNumber refunded.',
+    );
+  }
+
   // ---------- Filter changes ----------
 
   void _onSearchChanged(String text) {
@@ -353,10 +433,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
             sale: _selectedSale,
             isLoading: _isLoadingDetail,
             onViewReceipt: _viewReceipt,
-            // Void and refund are wired up in the next step (with the
-            // owner PIN and a reason).
-            onRefund: null,
-            onVoid: null,
+            onRefund: () => _reverse(ReversalType.refund),
+            onVoid: () => _reverse(ReversalType.voidSale),
           ),
         ],
       ),

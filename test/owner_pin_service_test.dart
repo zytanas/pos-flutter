@@ -129,4 +129,27 @@ void main() {
       expect(log.any((e) => e.details.contains('0000')), isFalse);
     },
   );
+
+  test('approving an action: wrong PINs say what for, and a correct PIN '
+      'is not logged as an unlock', () async {
+    final pins = service();
+    await pins.setFirstPin('2468');
+    expect(
+      await pins.check('1111', approving: 'Void order #0024'),
+      PinCheckResult.wrong,
+    );
+    expect(
+      await pins.check('2468', approving: 'Void order #0024'),
+      PinCheckResult.correct,
+    );
+
+    final log = await db.getAuditLog(from: DateTime(2000), to: DateTime(2100));
+    expect(
+      [for (final e in log.reversed) (e.action, e.details)],
+      [
+        (AuditAction.ownerPinSet, ''),
+        (AuditAction.pinFailed, 'Void order #0024: Attempt 1 of 5'),
+      ],
+    );
+  });
 }
