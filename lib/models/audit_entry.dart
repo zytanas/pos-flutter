@@ -65,6 +65,10 @@ enum AuditAction {
   staffReactivated('staff_reactivated', 'Cashier reactivated'),
   staffPinReset('staff_pin_reset', 'Cashier PIN reset'),
 
+  // Backup
+  backupMade('backup_made', 'Backup made'),
+  backupRestored('backup_restored', 'Backup restored'),
+
   // Settings (store info, receipt, ...). PINs are never written here.
   settingsChanged('settings_changed', 'Settings changed');
 

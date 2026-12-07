@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/screens/app_shell.dart';
+import 'package:pos_flutter/services/backup_service.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/services/staff_service.dart';
@@ -26,12 +27,15 @@ Future<void> main() async {
   final databaseService = DatabaseService();
   final settingsService = SettingsService(databaseService);
   await settingsService.load();
+  final backupService = BackupService(databaseService);
+  await backupService.load();
 
   runApp(
     PosApp(
       databaseService: databaseService,
       settingsService: settingsService,
       staffService: StaffService(databaseService),
+      backupService: backupService,
     ),
   );
 }
@@ -43,11 +47,15 @@ class PosApp extends StatelessWidget {
   /// Staff profiles and who is signed in. The app starts locked.
   final StaffService staffService;
 
+  /// Backups and the last-backup date.
+  final BackupService backupService;
+
   const PosApp({
     super.key,
     required this.databaseService,
     required this.settingsService,
     required this.staffService,
+    required this.backupService,
   });
 
   @override
@@ -60,6 +68,7 @@ class PosApp extends StatelessWidget {
         databaseService: databaseService,
         settingsService: settingsService,
         staffService: staffService,
+        backupService: backupService,
       ),
     );
   }

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_flutter/models/add_on.dart';
 import 'package:pos_flutter/models/audit_entry.dart';
+import 'package:pos_flutter/models/backup_info.dart';
 import 'package:pos_flutter/models/menu.dart';
 import 'package:pos_flutter/models/menu_category.dart';
 import 'package:pos_flutter/models/menu_item.dart';
@@ -116,14 +118,16 @@ class DatabaseService {
   /// So the first call opens the database and later calls reuse it.
   Future<Database> get _db => _database ??= _open();
 
-  Future<Database> _open() async {
+  /// Where the database file is.
+  Future<String> filePath() async {
     // getDatabasesPath() is the app's private folder for database files.
     // p.join adds the right "/" between folder and file name.
-    final path =
-        _customPath ?? p.join(await _factory.getDatabasesPath(), _fileName);
+    return _customPath ?? p.join(await _factory.getDatabasesPath(), _fileName);
+  }
 
+  Future<Database> _open() async {
     return _factory.openDatabase(
-      path,
+      await filePath(),
       options: OpenDatabaseOptions(
         version: version,
         onConfigure: _onConfigure,
@@ -1237,6 +1241,177 @@ class DatabaseService {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// Removes [key] from the settings (nothing happens if it isn't there).
+  Future<void> deleteSetting(String key) async {
+    final db = await _db;
+    await db.delete('app_settings', where: 'key = ?', whereArgs: [key]);
+  }
+
+  /// When the first sale was made, or null if there are none yet. For the
+  /// backup reminder: a tablet with no sales has nothing to lose.
+  Future<DateTime?> firstSaleAt() async {
+    final db = await _db;
+    final rows = await db.rawQuery(
+      'SELECT MIN(created_at) AS first FROM sales',
+    );
+    final first = rows.first['first'] as int?;
+    return first == null ? null : DateTime.fromMillisecondsSinceEpoch(first);
+  }
+
+  // ---------- Backup files ----------
+  //
+  // A backup is a copy of the whole database file. BackupService decides
+  // where backups go and when; these methods do the file work, because
+  // they need to close and reopen the database around it.
+
+  /// Copies the database to [destination] and writes [createdAt] into the
+  /// copy (see [backupCreatedAtKey]).
+  ///
+  /// The database is closed first, so everything is in the file. It opens
+  /// again by itself the next time it's used.
+  Future<void> copyDatabaseTo(String destination, DateTime createdAt) async {
+    final source = await filePath();
+    // Opening it first makes sure the file exists (on a brand new tablet
+    // it is created on first use), then closing writes everything out.
+    await _db;
+    await close();
+    await File(source).copy(destination);
+
+    // Mark the copy (only the copy) with when it was made.
+    final copy = await _factory.openDatabase(
+      destination,
+      options: OpenDatabaseOptions(singleInstance: false),
+    );
+    try {
+      await copy.insert('app_settings', {
+        'key': backupCreatedAtKey,
+        'value': '${createdAt.millisecondsSinceEpoch}',
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    } finally {
+      await copy.close();
+    }
+  }
+
+  /// Checks that [path] is a backup this app can restore, and reads what's
+  /// in it. Throws a [BackupException] saying what's wrong if it isn't.
+  ///
+  /// Checked: it's an SQLite database, not damaged, has this app's tables,
+  /// and isn't from a newer version of the app (older ones are fine: they
+  /// get upgraded when restored).
+  Future<BackupInfo> inspectBackup(String path) async {
+    const notABackup = BackupException(
+      "This file isn't a backup from this app. Choose a file named like "
+      'pos-backup-2026-12-07-1530.db.',
+    );
+
+    // Every SQLite file starts with these 16 bytes; checking them first
+    // avoids trying to open a photo or a PDF as a database.
+    final file = File(path);
+    if (!await file.exists() || await file.length() < 100) throw notABackup;
+    final header = await file.openRead(0, 16).expand((bytes) => bytes).toList();
+    if (String.fromCharCodes(header) != 'SQLite format 3\u0000') {
+      throw notABackup;
+    }
+
+    final Database backup;
+    try {
+      backup = await _factory.openDatabase(
+        path,
+        options: OpenDatabaseOptions(readOnly: true, singleInstance: false),
+      );
+    } catch (_) {
+      throw notABackup;
+    }
+    try {
+      final check = await backup.rawQuery('PRAGMA quick_check');
+      if (check.isEmpty || check.first.values.first != 'ok') {
+        throw const BackupException(
+          'This backup file is damaged and cannot be restored. Try an '
+          'older backup.',
+        );
+      }
+
+      final fileVersion = await backup.getVersion();
+      final tables = {
+        for (final row in await backup.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type = 'table'",
+        ))
+          row['name'] as String,
+      };
+      // The tables every version of the app has had since version 1.
+      if (fileVersion < 1 ||
+          !tables.containsAll(['menu_items', 'sales', 'sale_items'])) {
+        throw notABackup;
+      }
+      if (fileVersion > version) {
+        throw const BackupException(
+          'This backup was made by a newer version of the app. Update the '
+          'app on this tablet first, then restore it.',
+        );
+      }
+
+      final counts = await backup.rawQuery(
+        'SELECT COUNT(*) AS orders, MAX(created_at) AS last FROM sales',
+      );
+      final last = counts.first['last'] as int?;
+
+      DateTime? createdAt;
+      if (tables.contains('app_settings')) {
+        final rows = await backup.query(
+          'app_settings',
+          where: 'key = ?',
+          whereArgs: [backupCreatedAtKey],
+        );
+        final millis = rows.isEmpty
+            ? null
+            : int.tryParse(rows.first['value'] as String);
+        if (millis != null) {
+          createdAt = DateTime.fromMillisecondsSinceEpoch(millis);
+        }
+      }
+
+      return BackupInfo(
+        databaseVersion: fileVersion,
+        createdAt: createdAt,
+        orderCount: counts.first['orders'] as int,
+        lastOrderAt: last == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(last),
+      );
+    } on DatabaseException {
+      throw notABackup;
+    } finally {
+      await backup.close();
+    }
+  }
+
+  /// Replaces all data with the backup at [source] (checked first with
+  /// [inspectBackup]) and opens it, upgrading it if it's from an older
+  /// version of the app. Throws if it can't be opened.
+  Future<void> replaceDatabaseWith(String source) async {
+    final target = await filePath();
+    await close();
+    // Leftover journal files belong to the old data; SQLite would try to
+    // apply them to the new file.
+    for (final suffix in ['-wal', '-shm', '-journal']) {
+      final leftover = File('$target$suffix');
+      if (await leftover.exists()) await leftover.delete();
+    }
+    await File(source).copy(target);
+    // Open it now (runs any upgrade), so a problem shows up here.
+    try {
+      await _db;
+    } catch (_) {
+      // Forget the failed open, so the next try (putting the old data
+      // back) opens the file again.
+      _database = null;
+      rethrow;
+    }
+    // Screens showing the menu or sales reload.
+    _menuChanged();
+    salesRevision.value++;
+  }
+
   /// Every stored setting as key → value (the owner PIN's hash included;
   /// AppSettings.fromMap picks out only the keys it knows).
   Future<Map<String, String>> getAllSettings() async {
@@ -1783,8 +1958,13 @@ class DatabaseService {
   Future<void> close() async {
     final database = _database;
     _database = null;
-    if (database != null) {
-      await (await database).close();
+    if (database == null) return;
+    final Database open;
+    try {
+      open = await database;
+    } catch (_) {
+      return; // it never opened, so there is nothing to close
     }
+    await open.close();
   }
 }

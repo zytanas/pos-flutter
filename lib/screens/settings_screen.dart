@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/screens/settings/backup_section.dart';
 import 'package:pos_flutter/screens/settings/discounts_section.dart';
 import 'package:pos_flutter/screens/settings/receipt_section.dart';
 import 'package:pos_flutter/screens/settings/staff_section.dart';
 import 'package:pos_flutter/screens/settings/store_info_section.dart';
+import 'package:pos_flutter/services/backup_service.dart';
+import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/services/staff_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
@@ -45,11 +48,19 @@ enum SettingsSection {
 class SettingsScreen extends StatefulWidget {
   final SettingsService settingsService;
   final StaffService staffService;
+  final BackupService backupService;
+  final DatabaseService databaseService;
+
+  /// After a backup is restored (see BackupSection.onRestored).
+  final ValueChanged<String> onRestored;
 
   const SettingsScreen({
     super.key,
     required this.settingsService,
     required this.staffService,
+    required this.backupService,
+    required this.databaseService,
+    required this.onRestored,
   });
 
   @override
@@ -145,10 +156,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
       SettingsSection.staff => StaffSection(staffService: widget.staffService),
-      // Built in the next steps of phase 9.
-      SettingsSection.backup ||
-      SettingsSection.activityLog ||
-      SettingsSection.about => SettingsPage(
+      SettingsSection.backup => BackupSection(
+        backupService: widget.backupService,
+        staffService: widget.staffService,
+        databaseService: widget.databaseService,
+        onRestored: widget.onRestored,
+      ),
+      // Built in the next step of phase 9.
+      SettingsSection.activityLog || SettingsSection.about => SettingsPage(
         title: section.label,
         subtitle: 'Coming in the next step of phase 9.',
         children: [

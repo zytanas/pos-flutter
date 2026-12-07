@@ -8,6 +8,7 @@ import 'package:pos_flutter/screens/owner_pin_screen.dart';
 import 'package:pos_flutter/screens/placeholder_screen.dart';
 import 'package:pos_flutter/screens/sales_history_screen.dart';
 import 'package:pos_flutter/screens/settings_screen.dart';
+import 'package:pos_flutter/services/backup_service.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/services/staff_service.dart';
@@ -44,11 +45,15 @@ class AppShell extends StatefulWidget {
   /// of wrong PINs is shared by all the PIN screens.
   final StaffService staffService;
 
+  /// Backups, and the reminder on the Order screen.
+  final BackupService backupService;
+
   const AppShell({
     super.key,
     required this.databaseService,
     required this.settingsService,
     required this.staffService,
+    required this.backupService,
   });
 
   @override
@@ -125,6 +130,37 @@ class _AppShellState extends State<AppShell> {
     await _staff.lock();
   }
 
+  /// Goes up by one after a backup is restored. The sections are built
+  /// under a key made from it, so they all start over and load the
+  /// restored data (nothing from before is left on screen).
+  int _dataGeneration = 0;
+
+  /// After Settings → Backup & restore replaced all data.
+  Future<void> _onRestored(String safetyName) async {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    await widget.settingsService.load();
+    if (!mounted) return;
+    // The restored staff list may be different: everyone signs in again.
+    _staff.forgetSignIn();
+    setState(() {
+      _dataGeneration++;
+      _selected = AppDestination.order;
+      _ownerUnlocked = false;
+    });
+    messenger
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Backup restored. The data from before was saved on this tablet '
+            'as $safetyName. Sign in to continue.',
+          ),
+        ),
+      );
+  }
+
   void _select(AppDestination destination) {
     setState(() {
       _selected = destination;
@@ -178,12 +214,15 @@ class _AppShellState extends State<AppShell> {
             // Dart note: `_selected.index` is the enum value's position
             // (order = 0, history = 1...). The pages are built by looping
             // over the same enum, so their positions always match.
-            child: IndexedStack(
-              index: _selected.index,
-              children: [
-                for (final destination in AppDestination.values)
-                  _pageFor(destination),
-              ],
+            child: KeyedSubtree(
+              key: ValueKey(_dataGeneration),
+              child: IndexedStack(
+                index: _selected.index,
+                children: [
+                  for (final destination in AppDestination.values)
+                    _pageFor(destination),
+                ],
+              ),
             ),
           ),
         ],
@@ -196,6 +235,7 @@ class _AppShellState extends State<AppShell> {
       AppDestination.order => OrderScreen(
         databaseService: widget.databaseService,
         settingsService: widget.settingsService,
+        backupService: widget.backupService,
       ),
       AppDestination.history => SalesHistoryScreen(
         databaseService: widget.databaseService,
@@ -220,6 +260,9 @@ class _AppShellState extends State<AppShell> {
         page: SettingsScreen(
           settingsService: widget.settingsService,
           staffService: _staff,
+          backupService: widget.backupService,
+          databaseService: widget.databaseService,
+          onRestored: _onRestored,
         ),
       ),
     };

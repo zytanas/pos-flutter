@@ -7,12 +7,14 @@ import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/screens/item_options_dialog.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
+import 'package:pos_flutter/services/backup_service.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
+import 'package:pos_flutter/widgets/backup_reminder_banner.dart';
 import 'package:pos_flutter/widgets/cart_panel.dart';
 import 'package:pos_flutter/widgets/category_tabs.dart';
 import 'package:pos_flutter/widgets/confirm_dialog.dart';
@@ -35,10 +37,14 @@ class OrderScreen extends StatefulWidget {
   /// The owner's settings, for the receipt on the Order complete screen.
   final SettingsService settingsService;
 
+  /// For the reminder after a week without a backup.
+  final BackupService backupService;
+
   const OrderScreen({
     super.key,
     required this.databaseService,
     required this.settingsService,
+    required this.backupService,
   });
 
   @override
@@ -61,6 +67,10 @@ class _OrderScreenState extends State<OrderScreen> {
   Menu _menu = Menu.empty;
   bool _isLoadingMenu = true;
   bool _menuLoadFailed = false;
+
+  /// True after the backup reminder's × was tapped (until the app is
+  /// opened again).
+  bool _backupReminderHidden = false;
 
   /// Dart/Flutter note: `initState()` runs once, when the screen first
   /// appears, like Vue's `mounted()`. It can't be `async` itself, so it
@@ -372,6 +382,28 @@ class _OrderScreenState extends State<OrderScreen> {
     );
   }
 
+  /// The backup reminder, when one is due; otherwise nothing.
+  Widget _buildBackupReminder() {
+    final backups = widget.backupService;
+    // Rebuilds when a backup is made, so the reminder goes away.
+    return ValueListenableBuilder<DateTime?>(
+      valueListenable: backups.lastBackupAt,
+      builder: (context, lastBackup, child) {
+        final now = widget.databaseService.now();
+        if (_backupReminderHidden || !backups.reminderDue(now)) {
+          return const SizedBox.shrink();
+        }
+        return Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.s16),
+          child: BackupReminderBanner(
+            daysSinceBackup: backups.daysSinceLastBackup(now),
+            onDismiss: () => setState(() => _backupReminderHidden = true),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildMenuSide() {
     return Padding(
       padding: const EdgeInsets.all(AppSpacing.s24),
@@ -389,6 +421,7 @@ class _OrderScreenState extends State<OrderScreen> {
               ),
             ],
           ),
+          _buildBackupReminder(),
           const SizedBox(height: AppSpacing.s16),
           if (_isLoadingMenu)
             const Expanded(child: Center(child: CircularProgressIndicator()))

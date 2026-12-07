@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:pos_flutter/main.dart';
@@ -14,6 +17,7 @@ import 'package:pos_flutter/models/staff_member.dart';
 import 'package:pos_flutter/screens/activity_log_screen.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
+import 'package:pos_flutter/services/backup_service.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/services/staff_service.dart';
@@ -43,6 +47,13 @@ void main() {
   /// Made by openApp, from the `db` of the test.
   late SettingsService settings;
   late StaffService staff;
+  late BackupService backups;
+
+  /// The fake share sheet and file picker for backups: what the share
+  /// sheet answers, the files it was given, and the file 'picked'.
+  var shareAnswer = true;
+  final sharedFiles = <String>[];
+  String? pickedPath;
 
   /// The staff openApp adds: owner Maria (PIN 2468, recovery code
   /// AAAA-BBBB-CCCC) and cashier Ana (PIN 1357).
@@ -66,6 +77,9 @@ void main() {
       factory: databaseFactoryFfi,
       path: inMemoryDatabasePath, // a fresh, empty database for each test
     );
+    shareAnswer = true;
+    sharedFiles.clear();
+    pickedPath = null;
   });
 
   tearDown(() => db.close());
@@ -107,6 +121,18 @@ void main() {
     await tester.runAsync(() => settings.load());
 
     staff = StaffService(db);
+    backups = BackupService(
+      db,
+      share: (path) async {
+        sharedFiles.add(path);
+        return shareAnswer;
+      },
+      pick: () async {
+        final path = pickedPath;
+        return path == null ? null : File(path).openRead();
+      },
+    );
+    await tester.runAsync(() => backups.load());
     if (addStaff) {
       await tester.runAsync(() async {
         maria = await db.insertStaff(
@@ -137,6 +163,7 @@ void main() {
         databaseService: db,
         settingsService: settings,
         staffService: staff,
+        backupService: backups,
       ),
     );
     await pumpUntilFound(
@@ -327,6 +354,33 @@ void main() {
     }
     await tester.pump();
   }
+
+  testWidgets('Order screen: backup reminder after a week, and it can be '
+      'hidden', (WidgetTester tester) async {
+    // The first sale was 8 days ago and there has never been a backup.
+    await tester.runAsync(
+      () => db.insertSale(
+        Sale(
+          createdAt: DateTime.now().subtract(const Duration(days: 8)),
+          subtotal: 15000,
+          total: 15000,
+          items: const [],
+          payment: const Payment.cash(cashReceived: 15000, changeAmount: 0),
+        ),
+      ),
+    );
+    await openApp(tester);
+    expect(
+      find.text(
+        'No backup yet. The owner can back up in Settings → Backup & '
+        'restore.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.bySemanticsLabel('Hide backup reminder'));
+    await tester.pump();
+    expect(find.textContaining('No backup yet.'), findsNothing);
+  });
 
   testWidgets('Navigation rail: sections, Lock, and the cart survives', (
     WidgetTester tester,
@@ -2237,6 +2291,122 @@ void main() {
         await tester.runAsync(() => staff.signIn(benjie, '4321')),
         PinCheckResult.wrong,
       );
+    });
+
+    /// Swaps the test's in-memory database for a real file in a temporary
+    /// folder (backups copy the file). Returns the folder; delete it with
+    /// [closeFileDatabase] at the end.
+    Future<Directory> useFileDatabase(WidgetTester tester) async {
+      final folder = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('pos_widget_backup'),
+      ))!;
+      await tester.runAsync(() => db.close());
+      db = DatabaseService(
+        factory: databaseFactoryFfi,
+        path: p.join(folder.path, 'pos.db'),
+      );
+      return folder;
+    }
+
+    Future<void> closeFileDatabase(WidgetTester tester, Directory folder) =>
+        tester.runAsync(() async {
+          await db.close();
+          await folder.delete(recursive: true);
+        });
+
+    /// A one-item sale, saved on the real clock.
+    Future<void> addLatteSale(WidgetTester tester, DateTime at) async {
+      await tester.runAsync(
+        () => db.insertSale(
+          Sale(
+            createdAt: at,
+            subtotal: 15000,
+            total: 15000,
+            items: const [
+              SaleItem(
+                menuItemId: 'cof-latte',
+                name: 'Latte',
+                unitPrice: 15000,
+                quantity: 1,
+              ),
+            ],
+            payment: const Payment.cash(cashReceived: 15000, changeAmount: 0),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('Backup & restore: back up, then restore it with the owner '
+        'PIN', (WidgetTester tester) async {
+      final folder = await useFileDatabase(tester);
+      await addLatteSale(tester, DateTime.now());
+      await openSettings(tester);
+      await openSection(tester, 'Backup & restore');
+      expect(find.text('No backup yet'), findsOneWidget);
+
+      // ----- Back up: the share sheet gets the file -----
+      await tester.tap(find.text('Back up now'));
+      await pumpUntilFound(tester, find.text('Backup saved.'));
+      expect(sharedFiles, hasLength(1));
+      expect(
+        p.basename(sharedFiles.single),
+        matches(RegExp(r'^pos-backup-\d{4}-\d\d-\d\d-\d{4}\.db$')),
+      );
+      expect(find.textContaining('Last backup:'), findsOneWidget);
+      expect(find.textContaining('(today)'), findsOneWidget);
+
+      // A second sale after the backup.
+      await addLatteSale(tester, DateTime.now());
+
+      // ----- Restore: the file's details, a confirmation, the PIN -----
+      pickedPath = sharedFiles.single;
+      await tester.tap(find.text('Choose backup file'));
+      await pumpUntilFound(tester, find.text('Restore this backup?'));
+      expect(find.textContaining('1 order'), findsOneWidget);
+      await tester.tap(find.widgetWithText(AppButton, 'Restore'));
+      await tester.pumpAndSettle();
+      await pumpUntilFound(tester, find.text('Enter owner PIN'));
+      await typePin(tester, '2468');
+      await tester.tap(find.widgetWithText(AppButton, 'Restore').last);
+
+      // Everyone signs in again, with the restored data.
+      await pumpUntilFound(tester, find.text("Who's working?"));
+      expect(find.textContaining('Backup restored.'), findsOneWidget);
+      expect(staff.current, isNull);
+      expect(
+        (await tester.runAsync(() => db.getSale(2))),
+        isNull, // the sale made after the backup is gone
+      );
+      expect((await tester.runAsync(() => db.getSale(1)))!.total, 15000);
+      final log = (await tester.runAsync(
+        () => db.getAuditLog(from: DateTime(2000), to: DateTime(2100)),
+      ))!;
+      expect(log.first.action, AuditAction.backupRestored);
+
+      await closeFileDatabase(tester, folder);
+    });
+
+    testWidgets('Backup & restore: a file that is not a backup is refused', (
+      WidgetTester tester,
+    ) async {
+      final folder = await useFileDatabase(tester);
+      final notes = File(p.join(folder.path, 'notes.txt'));
+      await tester.runAsync(() => notes.writeAsString('hello ' * 50));
+      pickedPath = notes.path;
+
+      await openSettings(tester);
+      await openSection(tester, 'Backup & restore');
+      await tester.tap(find.text('Choose backup file'));
+      await pumpUntilFound(tester, find.text("Can't restore this file"));
+      expect(
+        find.textContaining("isn't a backup from this app"),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      expect(find.text('Restore this backup?'), findsNothing);
+
+      await closeFileDatabase(tester, folder);
     });
   });
 }

@@ -148,6 +148,14 @@ class StaffService {
     signedIn.value = null;
   }
 
+  /// Signs out without a log entry. Only after restoring a backup: the
+  /// restored data may not have this person, so there's nothing to log
+  /// them against.
+  void forgetSignIn() {
+    _database.signedInStaffId = null;
+    signedIn.value = null;
+  }
+
   Future<void> _signInAs(StaffMember member) async {
     // Stamped first, so the "Signed in" entry carries their name; the
     // screen changes only once it's saved.
