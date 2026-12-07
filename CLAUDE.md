@@ -63,21 +63,24 @@ lib/
    - "Sold out" toggle: the item stays on the order screen, greyed out, and can't be added
    - Owner PIN (hashed, with lockout) guards Menu, Reports and Settings; owner mode locks on Lock or when the app goes to the background
    - Old "Add-ons" items from upgraded tablets can be moved to the add-on list
+8. Sales history, void/refund and audit log ✅ (done before phase 7, which is on hold)
+   - Database version 5: sale status (paid/voided/refunded), sale_reversals table (one void or refund per sale), audit_log table, indexes on sale date/status and log date
+   - History tab: summary line, search (order # or Senior/PWD name), date filter (Today, Yesterday, This week from Monday, Custom), payment filter, paged table (50 rows at a time)
+   - Sale detail panel with "View receipt" (receipt preview dialog); cashier shows "—" until cashier PINs exist
+   - Void and refund (whole sale only): reason picker, amount confirmation ("Return ₱… to the customer" for cash), then owner PIN approval every time; voided/refunded sales stay in history and are left out of totals
+   - Audit log of voids, refunds, menu changes (incl. price changes and sold-out toggles), owner unlocks and wrong PINs; "Activity log" screen (owner PIN) from the History header
 
 ### Next
-7. Receipt printing ← current phase
+7. Receipt printing ← current phase (on hold)
    - Bluetooth and USB ESC/POS printers (58mm) using unified_esc_pos_printer
    - Printer setup screen: scan, pair, test print, remember the printer
    - Print and reprint receipts; optional cash drawer kick
-8. Sales history, void/refund and audit log
-   - Sales list with search and filter by date, payment method, discount
-   - Sale detail with receipt reprint
-   - Void and refund need an owner PIN and a reason; voided sales stay in history, marked VOID
-   - audit_log table: who did what and when (voids, refunds, price changes, menu edits, shift events, settings changes)
+   - "View receipt" in Sales history becomes "Reprint"; reprints are marked REPRINT, and voided/refunded orders are marked VOID/REFUNDED
 9. Settings and backup
    - Store info (name, address, contact, receipt footer) instead of hardcoded values
    - VAT-registered toggle (affects Senior/PWD math, to be confirmed with an accountant), discount settings
-   - Owner and cashier PINs and roles
+   - Owner and cashier PINs and roles; record the cashier on each sale (shown in the sale detail panel)
+   - Link to the Activity log; log settings changes and shift events in audit_log
    - Backup to a file and restore; Google Drive backup later
 10. Shifts and cash count
     - Open shift with a starting cash float

@@ -9,6 +9,7 @@ import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
+import 'package:pos_flutter/screens/activity_log_screen.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
@@ -1643,6 +1644,104 @@ void main() {
         (await tester.runAsync(() => db.getSale(1)))!.status,
         SaleStatus.paid,
       );
+    });
+
+    testWidgets('activity log: owner PIN, list, date filter', (
+      WidgetTester tester,
+    ) async {
+      // A clock this test moves, to write entries on different days.
+      var clock = DateTime(2026, 12, 6, 18);
+      db = DatabaseService(
+        factory: databaseFactoryFfi,
+        path: inMemoryDatabasePath,
+        clock: () => clock,
+      );
+      await tester.runAsync(() async {
+        await db.addAuditEntry(
+          AuditAction.itemAdded,
+          actor: AuditActor.owner,
+          details: 'Ube Latte: Regular ₱150.00',
+        );
+        clock = DateTime(2026, 12, 7, 9);
+        await db.addAuditEntry(
+          AuditAction.priceChanged,
+          actor: AuditActor.owner,
+          details: 'Café Latte: Regular ₱140.00 → ₱150.00',
+        );
+        await OwnerPinService(db).setFirstPin('2468');
+        clock = DateTime(2026, 12, 7, 15);
+      });
+
+      await openApp(tester);
+      await goTo(tester, 'History');
+      await pumpUntilFound(tester, find.text('No orders found'));
+
+      // Closing the PIN dialog doesn't open the log.
+      await tester.tap(find.text('Activity log'));
+      await tester.pumpAndSettle();
+      await pumpUntilFound(
+        tester,
+        find.text('The activity log is for the owner only.'),
+      );
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ActivityLogScreen), findsNothing);
+
+      // With the PIN it opens, showing today, newest first.
+      await tester.tap(find.text('Activity log'));
+      await tester.pumpAndSettle();
+      await pumpUntilFound(tester, find.text('Enter owner PIN'));
+      for (final digit in '2468'.split('')) {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NumberKeypad),
+            matching: find.text(digit),
+          ),
+        );
+      }
+      await tester.pump();
+      await tester.tap(find.text('Open'));
+      await pumpUntilFound(tester, find.text('Price changed'));
+      // Let the screen finish sliding in.
+      await tester.pumpAndSettle();
+      expect(find.text('Today · newest first'), findsOneWidget);
+      expect(find.text('Owner PIN created'), findsOneWidget);
+      expect(
+        find.text('Café Latte: Regular ₱140.00 → ₱150.00'),
+        findsOneWidget,
+      );
+      expect(find.text('9:00 AM'), findsNWidgets(2)); // both written at 9
+      expect(find.text('Item added'), findsNothing); // yesterday's
+      // Newest first: the PIN (9:00 AM, written after the price change)
+      // is above the price change.
+      expect(
+        tester.getTopLeft(find.text('Owner PIN created')).dy,
+        lessThan(tester.getTopLeft(find.text('Price changed')).dy),
+      );
+
+      // Sales history is still underneath, with its own date filter, so
+      // only tap inside the activity log.
+      Finder inLog(String text) => find.descendant(
+        of: find.byType(ActivityLogScreen),
+        matching: find.text(text),
+      );
+      await tester.tap(inLog('Yesterday'));
+      await pumpUntilFound(tester, find.text('Item added'));
+      expect(find.text('Price changed'), findsNothing);
+      expect(find.text('Ube Latte: Regular ₱150.00'), findsOneWidget);
+
+      // Over several days, each row shows its date. The week starts on
+      // Monday (Dec 7), so Sunday's entry is last week's.
+      await tester.tap(inLog('This week'));
+      await pumpUntilFound(tester, find.text('Price changed'));
+      expect(find.text('Dec 7 · 9:00 AM'), findsNWidgets(2));
+      expect(find.text('Item added'), findsNothing);
+
+      // Back to Sales history.
+      await tester.tap(find.bySemanticsLabel('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ActivityLogScreen), findsNothing);
+      expect(find.text('Sales history'), findsOneWidget);
     });
 
     testWidgets('loads more orders while scrolling', (

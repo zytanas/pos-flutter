@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/models/date_filter.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/models/sales_history.dart';
+import 'package:pos_flutter/screens/activity_log_screen.dart';
 import 'package:pos_flutter/screens/reverse_sale_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/owner_pin_service.dart';
@@ -15,29 +17,14 @@ import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/utils/date_range.dart';
-import 'package:pos_flutter/utils/date_time_format.dart';
 import 'package:pos_flutter/utils/order_number.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
+import 'package:pos_flutter/widgets/date_filter_control.dart';
 import 'package:pos_flutter/widgets/owner_approval_dialog.dart';
 import 'package:pos_flutter/widgets/receipt_preview_dialog.dart';
 import 'package:pos_flutter/widgets/sale_detail_panel.dart';
 import 'package:pos_flutter/widgets/sales_table.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
-import 'package:pos_flutter/widgets/segmented_control.dart';
-
-/// The date choices above the table.
-enum DatePreset {
-  today('Today'),
-  yesterday('Yesterday'),
-  thisWeek('This week'),
-
-  /// Opens a date range picker.
-  custom('Custom');
-
-  const DatePreset(this.label);
-
-  final String label;
-}
 
 /// Sales history (Sales history.png): every order, newest first, with
 /// filters. Open to everyone (cashiers look up orders too); voiding and
@@ -81,10 +68,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   static const double _loadMoreThreshold = 400;
 
   // ----- Filters -----
-  DatePreset _preset = DatePreset.today;
-
-  /// The days picked for Custom (only used while [_preset] is custom).
-  DateRange? _customRange;
+  DateFilter _dateFilter = DateFilter.today;
   PaymentMethod? _paymentMethod; // null = all payments
   String _search = '';
   Timer? _searchTimer;
@@ -151,17 +135,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
 
   /// The date range for the chosen preset, worked out from "now" each
   /// time, so "Today" moves on after midnight.
-  DateRange get _range {
-    final now = _db.now();
-    return switch (_preset) {
-      DatePreset.today => DateRange.day(now),
-      DatePreset.yesterday => DateRange.day(
-        DateTime(now.year, now.month, now.day - 1),
-      ),
-      DatePreset.thisWeek => DateRange.week(now),
-      DatePreset.custom => _customRange ?? DateRange.day(now),
-    };
-  }
+  DateRange get _range => _dateFilter.rangeAt(_db.now());
 
   SalesFilter get _filter => SalesFilter(
     range: _range,
@@ -355,39 +329,28 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     });
   }
 
-  Future<void> _onPresetChanged(DatePreset preset) async {
-    if (preset == DatePreset.custom) {
-      await _pickCustomRange();
-      return;
-    }
-    if (preset == _preset) return;
-    setState(() => _preset = preset);
+  void _onDateFilterChanged(DateFilter filter) {
+    setState(() => _dateFilter = filter);
     _load();
   }
 
-  /// Opens the date range picker. Cancelling keeps the current choice.
-  Future<void> _pickCustomRange() async {
-    final today = startOfDay(_db.now());
-    final current = _customRange;
-    // Flutter note: showDateRangePicker is Flutter's built-in calendar
-    // dialog. `await` waits until it closes; it gives null on Cancel.
-    final picked = await showDateRangePicker(
+  /// Opens the Activity log after the owner PIN.
+  Future<void> _openActivityLog() async {
+    final approved = await showOwnerApprovalDialog(
       context: context,
-      firstDate: DateTime(2020),
-      lastDate: today,
-      currentDate: today,
-      initialDateRange: current == null
-          ? DateTimeRange(start: today, end: today)
-          : DateTimeRange(start: current.from, end: current.lastDay),
-      helpText: 'Choose dates',
-      saveText: 'Show',
+      pinService: widget.pinService,
+      explanation: 'The activity log is for the owner only.',
+      approving: 'Open activity log',
+      submitLabel: 'Open',
     );
-    if (picked == null || !mounted) return;
-    setState(() {
-      _preset = DatePreset.custom;
-      _customRange = DateRange.days(picked.start, picked.end);
-    });
-    _load();
+    if (!approved || !mounted) return;
+    // Flutter note: Navigator.push puts a new full screen on top (it
+    // covers the navigation rail); its back arrow pops it off again.
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ActivityLogScreen(databaseService: _db),
+      ),
+    );
   }
 
   void _onPaymentChanged(PaymentMethod? method) {
@@ -412,13 +375,32 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Sales history', style: AppTextStyles.title),
-                    const SizedBox(height: AppSpacing.s4),
-                    Text(
-                      _summaryText,
-                      style: AppTextStyles.body.copyWith(
-                        color: AppColors.muted,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Sales history', style: AppTextStyles.title),
+                              const SizedBox(height: AppSpacing.s4),
+                              Text(
+                                _summaryText,
+                                style: AppTextStyles.body.copyWith(
+                                  color: AppColors.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.s16),
+                        AppButton(
+                          label: 'Activity log',
+                          icon: Icons.manage_search,
+                          variant: AppButtonVariant.secondary,
+                          size: AppButtonSize.small,
+                          onPressed: _openActivityLog,
+                        ),
+                      ],
                     ),
                     const SizedBox(height: AppSpacing.s16),
                     _buildFilters(),
@@ -444,9 +426,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   /// "Today · 24 orders · ₱6,284.50 · 1 voided · 1 refunded". The voided
   /// and refunded parts only appear when there are some.
   String get _summaryText {
-    final rangeLabel = _preset == DatePreset.custom
-        ? formatDateRange(_range)
-        : _preset.label;
+    final rangeLabel = _dateFilter.labelAt(_db.now());
     if (_isLoading || _loadFailed) return rangeLabel;
     final s = _summary;
     final orders = s.paidCount == 1 ? '1 order' : '${s.paidCount} orders';
@@ -471,13 +451,10 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
         const SizedBox(width: AppSpacing.s12),
         SizedBox(
           width: AppSizes.historyDateFilterWidth,
-          child: SegmentedControl<DatePreset>(
-            segments: [
-              for (final preset in DatePreset.values)
-                Segment(value: preset, label: preset.label),
-            ],
-            selected: _preset,
-            onChanged: _onPresetChanged,
+          child: DateFilterControl(
+            value: _dateFilter,
+            now: _db.now(),
+            onChanged: _onDateFilterChanged,
           ),
         ),
         const SizedBox(width: AppSpacing.s12),
