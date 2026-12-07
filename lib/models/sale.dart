@@ -1,6 +1,7 @@
 import 'package:pos_flutter/models/cart_item.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/payment.dart';
+import 'package:pos_flutter/models/sale_reversal.dart';
 
 /// A completed order, saved when the cashier confirms the payment.
 ///
@@ -31,6 +32,13 @@ class Sale {
   /// The Senior Citizen / PWD discount, or `null` if there was none.
   final Discount? discount;
 
+  /// Paid, voided or refunded. Voided and refunded sales stay in history
+  /// but are left out of sales totals.
+  final SaleStatus status;
+
+  /// The void or refund record, or null while the sale is [SaleStatus.paid].
+  final SaleReversal? reversal;
+
   const Sale({
     this.id,
     required this.createdAt,
@@ -39,6 +47,8 @@ class Sale {
     required this.items,
     this.payment,
     this.discount,
+    this.status = SaleStatus.paid,
+    this.reversal,
   });
 
   /// The discount in centavos, 0 when there is none.
@@ -82,6 +92,8 @@ class Sale {
       items: items,
       payment: payment,
       discount: discount,
+      status: status,
+      reversal: reversal,
     );
   }
 
@@ -98,6 +110,7 @@ class Sale {
       'created_at': createdAt.millisecondsSinceEpoch,
       'subtotal': subtotal,
       'total': total,
+      'status': status.dbValue,
       // Dart note: `...` spreads one map into another, like JS `{...a}`.
       // `...?` skips it when the value is null, so a sale without a
       // discount simply leaves those columns out (discount_amount then
@@ -107,13 +120,18 @@ class Sale {
     };
   }
 
-  /// Builds a Sale from a `sales` row plus its `sale_items` rows.
+  /// Builds a Sale from a `sales` row plus its `sale_items` rows, and its
+  /// `sale_reversals` row if it was voided or refunded.
   ///
   /// Dart note: database rows come back as `Map<String, Object?>` (like a
   /// JS object whose values could be anything). `as int` tells Dart which
   /// type a value really is. If it is wrong, the app throws an error right
   /// away instead of carrying on with bad data.
-  factory Sale.fromMap(Map<String, Object?> row, List<SaleItem> items) {
+  factory Sale.fromMap(
+    Map<String, Object?> row,
+    List<SaleItem> items, {
+    SaleReversal? reversal,
+  }) {
     return Sale(
       id: row['id'] as int,
       createdAt: DateTime.fromMillisecondsSinceEpoch(row['created_at'] as int),
@@ -122,6 +140,8 @@ class Sale {
       items: items,
       payment: Payment.fromMap(row),
       discount: Discount.fromMap(row),
+      status: SaleStatus.fromDbValue(row['status'] as String),
+      reversal: reversal,
     );
   }
 }

@@ -5,11 +5,15 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import 'package:pos_flutter/models/add_on.dart';
+import 'package:pos_flutter/models/audit_entry.dart';
 import 'package:pos_flutter/models/menu.dart';
 import 'package:pos_flutter/models/menu_category.dart';
 import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/models/sale.dart';
+import 'package:pos_flutter/models/sale_reversal.dart';
+import 'package:pos_flutter/services/audit_details.dart';
 import 'package:pos_flutter/services/sample_menu.dart';
+import 'package:pos_flutter/utils/currency.dart';
 
 /// Everything that reads or writes the local SQLite database goes through
 /// this class, so the screens never need to write SQL themselves.
@@ -20,7 +24,7 @@ import 'package:pos_flutter/services/sample_menu.dart';
 /// - The file is created the first time the app runs. At that moment
 ///   `_onCreate` builds the tables and copies in the sample menu ("seeding").
 ///   On every later launch the existing file is just opened.
-/// - The database has a version number (`_version`). When a later phase
+/// - The database has a version number (`version`). When a later phase
 ///   needs a new column or table, we bump the number and add an
 ///   `onUpgrade` step that changes existing databases without losing sales.
 ///
@@ -30,16 +34,20 @@ import 'package:pos_flutter/services/sample_menu.dart';
 class DatabaseService {
   /// Normally you call `DatabaseService()` with no arguments.
   ///
-  /// The two optional arguments exist for automated tests: they let a test
-  /// use a throwaway database on the PC instead of the real one on the
-  /// tablet.
+  /// The optional arguments exist for automated tests: `factory` and `path`
+  /// let a test use a throwaway database on the PC instead of the real one
+  /// on the tablet, and `clock` lets it choose what "now" is.
   ///
   /// Dart note: the part after the `:` is an "initializer list". It sets
   /// fields before the object is ready. `a ?? b` means "a, or b if a is
   /// null", the same as in JS.
-  DatabaseService({DatabaseFactory? factory, String? path})
-    : _factory = factory ?? databaseFactory,
-      _customPath = path;
+  DatabaseService({
+    DatabaseFactory? factory,
+    String? path,
+    DateTime Function()? clock,
+  }) : _factory = factory ?? databaseFactory,
+       _customPath = path,
+       _clock = clock ?? DateTime.now;
 
   static const String _fileName = 'pos.db';
 
@@ -51,10 +59,17 @@ class DatabaseService {
   ///   3  phase 6: categories, sizes, add-ons and sold out on the menu;
   ///               size and add-ons on sold items
   ///   4  phase 6: app_settings (the owner PIN)
-  static const int _version = 4;
+  ///   5  phase 8: sale status, sale_reversals (voids and refunds),
+  ///               audit_log
+  ///
+  /// Public so tests can check an upgraded file ends at this version.
+  static const int version = 5;
 
   final DatabaseFactory _factory;
   final String? _customPath;
+
+  /// Where "now" comes from, for audit entries and void/refund times.
+  final DateTime Function() _clock;
 
   /// The open database, created the first time someone asks for it.
   ///
@@ -87,7 +102,7 @@ class DatabaseService {
     return _factory.openDatabase(
       path,
       options: OpenDatabaseOptions(
-        version: _version,
+        version: version,
         onConfigure: _onConfigure,
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
@@ -191,6 +206,51 @@ class DatabaseService {
     )
   ''';
 
+  /// Voids and refunds: one row per voided or refunded sale. The sale row
+  /// itself is never edited (only its status), so this row is the record of
+  /// who did it, when, why and for how much.
+  ///
+  /// `UNIQUE` on sale_id makes SQLite refuse a second void or refund of the
+  /// same sale, even if the app had a bug that tried.
+  static const String _createSaleReversals = '''
+    CREATE TABLE sale_reversals (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      sale_id    INTEGER NOT NULL UNIQUE REFERENCES sales(id),
+      type       TEXT NOT NULL,     -- 'void' or 'refund'
+      reason     TEXT NOT NULL,     -- 'wrong_item', 'other', ...
+      note       TEXT,              -- typed by the owner, required for 'other'
+      amount     INTEGER NOT NULL,  -- centavos
+      actor      TEXT NOT NULL,     -- 'owner' or 'cashier'
+      created_at INTEGER NOT NULL   -- milliseconds since 1970 (UTC)
+    )
+  ''';
+
+  /// The activity log: who did what, and when. Rows are only ever added.
+  static const String _createAuditLog = '''
+    CREATE TABLE audit_log (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_at INTEGER NOT NULL,  -- milliseconds since 1970 (UTC)
+      actor      TEXT NOT NULL,     -- 'owner' or 'cashier'
+      action     TEXT NOT NULL,     -- 'sale_voided', 'price_changed', ...
+      details    TEXT NOT NULL,     -- short readable text, may be ''
+      related_id TEXT               -- sale number, menu item id, ... or NULL
+    )
+  ''';
+
+  /// Columns added to `sales` in version 5 (phase 8). Every existing sale
+  /// was paid (voids didn't exist yet), so 'paid' is the right default.
+  static const List<String> _salesColumnsAddedInV5 = [
+    "status TEXT NOT NULL DEFAULT 'paid'", // 'paid', 'voided', 'refunded'
+  ];
+
+  /// Indexes added in version 5, so sales history can filter by status and
+  /// the activity log by date without reading every row. (Sales already
+  /// have an index on created_at from version 1.)
+  static const List<String> _indexesAddedInV5 = [
+    'CREATE INDEX idx_sales_status ON sales(status)',
+    'CREATE INDEX idx_audit_log_created_at ON audit_log(created_at)',
+  ];
+
   /// Indexes added in version 3: finding an item's sizes, and a sold
   /// line's add-ons, quickly.
   static const List<String> _indexesAddedInV3 = [
@@ -229,6 +289,8 @@ class DatabaseService {
       _salesColumnsAddedInV2.join(',\n        ');
   static String get _saleItemsColumnsV3 =>
       _saleItemsColumnsAddedInV3.join(',\n        ');
+  static String get _salesColumnsV5 =>
+      _salesColumnsAddedInV5.join(',\n        ');
 
   // ---------- Creating and upgrading ----------
 
@@ -254,7 +316,8 @@ class DatabaseService {
         created_at         INTEGER NOT NULL,  -- milliseconds since 1970 (UTC)
         subtotal           INTEGER NOT NULL,  -- centavos
         total              INTEGER NOT NULL,  -- centavos, after discount
-        $_salesColumnsV2
+        $_salesColumnsV2,
+        $_salesColumnsV5
       )
     ''');
 
@@ -281,9 +344,12 @@ class DatabaseService {
     batch.execute('CREATE INDEX idx_sale_items_sale_id ON sale_items(sale_id)');
     batch.execute('CREATE INDEX idx_sales_created_at ON sales(created_at)');
     _indexesAddedInV3.forEach(batch.execute);
+    batch.execute(_createSaleReversals);
 
-    // --- Settings ---
+    // --- Settings and activity log ---
     batch.execute(_createAppSettings);
+    batch.execute(_createAuditLog);
+    _indexesAddedInV5.forEach(batch.execute);
 
     // --- Seed the starter menu ---
     _insertMenu(batch, sampleMenu);
@@ -327,7 +393,7 @@ class DatabaseService {
   }
 
   /// Runs when an existing database file has an older version than
-  /// `_version` (the tablet had an older copy of the app). Each step changes
+  /// `version` (the tablet had an older copy of the app). Each step changes
   /// the tables in place, so saved sales are kept.
   ///
   /// sqflite runs this inside a transaction: if any step fails, the database
@@ -354,6 +420,19 @@ class DatabaseService {
       // A new, empty table: nothing existing changes. No PIN is set yet,
       // so the owner is asked to choose one the first time.
       await db.execute(_createAppSettings);
+    }
+
+    if (oldVersion < 5) {
+      // Two new, empty tables, and a status on each sale. Every existing
+      // sale becomes 'paid' (the column default); nothing else changes.
+      final batch = db.batch();
+      for (final column in _salesColumnsAddedInV5) {
+        batch.execute('ALTER TABLE sales ADD COLUMN $column');
+      }
+      batch.execute(_createSaleReversals);
+      batch.execute(_createAuditLog);
+      _indexesAddedInV5.forEach(batch.execute);
+      await batch.commit(noResult: true);
     }
   }
 
@@ -477,31 +556,52 @@ class DatabaseService {
     );
   }
 
+  // Every menu change below also writes an entry to the activity log, in
+  // the same transaction: the change and its log entry are saved together
+  // or not at all. Menu management is owner-only, so the actor is the
+  // owner.
+
   /// Marks an item available (true) or sold out (false).
   Future<void> setItemAvailable(
     String itemId, {
     required bool isAvailable,
   }) async {
     final db = await _db;
-    await db.update(
-      'menu_items',
-      {'is_available': isAvailable ? 1 : 0},
-      where: 'id = ?',
-      whereArgs: [itemId],
-    );
+    await db.transaction((txn) async {
+      final name = await _nameOf(txn, 'menu_items', itemId);
+      final changed = await txn.update(
+        'menu_items',
+        {'is_available': isAvailable ? 1 : 0},
+        where: 'id = ?',
+        whereArgs: [itemId],
+      );
+      if (changed > 0) {
+        await _log(
+          txn,
+          isAvailable ? AuditAction.itemAvailable : AuditAction.itemSoldOut,
+          details: name ?? '',
+          relatedId: itemId,
+        );
+      }
+    });
     _menuChanged();
   }
 
   /// Saves a new order for the menu: [itemIds] is every item, in the order
   /// they should appear.
   Future<void> reorderMenuItems(List<String> itemIds) async {
-    await _saveOrder('menu_items', itemIds);
+    await _saveOrder('menu_items', itemIds, AuditAction.itemsReordered);
     _menuChanged();
   }
 
   /// Sets `sort_order` 0, 1, 2... on the rows of [table] in the order of
   /// [ids], in one transaction, so the order is never left half-changed.
-  Future<void> _saveOrder(String table, List<String> ids) async {
+  /// Logs [action].
+  Future<void> _saveOrder(
+    String table,
+    List<String> ids,
+    AuditAction action,
+  ) async {
     final db = await _db;
     await db.transaction((txn) async {
       final batch = txn.batch();
@@ -514,6 +614,7 @@ class DatabaseService {
         );
       }
       await batch.commit(noResult: true);
+      await _log(txn, action);
     });
   }
 
@@ -544,6 +645,12 @@ class DatabaseService {
       batch.insert('menu_items', saved.toMap(sortOrder: sortOrder));
       _insertItemOptions(batch, saved);
       await batch.commit(noResult: true);
+      await _log(
+        txn,
+        AuditAction.itemAdded,
+        details: '${saved.name}: ${describeSizes(saved.sizes)}',
+        relatedId: saved.id,
+      );
     });
     _menuChanged();
     return saved;
@@ -556,20 +663,25 @@ class DatabaseService {
   /// Sizes and add-on links are replaced as a whole: the old ones are
   /// deleted and the new ones inserted, in one transaction. Past sales are
   /// not affected, because they keep their own copy of names and prices.
+  ///
+  /// The log gets an "Item edited" entry if the name, category, sizes or
+  /// add-ons changed, and a separate "Price changed" entry if any size's
+  /// price changed, so price changes are easy to find.
   Future<void> updateMenuItem(MenuItem item) async {
     _checkSizes(item);
     final db = await _db;
     await db.transaction((txn) async {
-      final changed = await txn.update(
+      final before = await _loadItem(txn, item.id);
+      if (before == null) {
+        // Dart note: `throw` inside a transaction undoes everything in it.
+        throw StateError('No menu item with id "${item.id}"');
+      }
+      await txn.update(
         'menu_items',
         {'name': item.name, 'category_id': item.categoryId},
         where: 'id = ?',
         whereArgs: [item.id],
       );
-      if (changed == 0) {
-        // Dart note: `throw` inside a transaction undoes everything in it.
-        throw StateError('No menu item with id "${item.id}"');
-      }
       final batch = txn.batch();
       batch.delete(
         'menu_item_sizes',
@@ -583,6 +695,33 @@ class DatabaseService {
       );
       _insertItemOptions(batch, item);
       await batch.commit(noResult: true);
+
+      final categoryNames = {
+        for (final row in await txn.query('categories'))
+          row['id'] as String: row['name'] as String,
+      };
+      final edits = describeItemEdits(
+        before,
+        item,
+        categoryName: (id) => categoryNames[id] ?? id,
+      );
+      if (edits != null) {
+        await _log(
+          txn,
+          AuditAction.itemEdited,
+          details: edits,
+          relatedId: item.id,
+        );
+      }
+      final priceChanges = describePriceChanges(before, item);
+      if (priceChanges != null) {
+        await _log(
+          txn,
+          AuditAction.priceChanged,
+          details: priceChanges,
+          relatedId: item.id,
+        );
+      }
     });
     _menuChanged();
   }
@@ -592,7 +731,17 @@ class DatabaseService {
   /// sales history and reports are not affected.
   Future<void> deleteMenuItem(String itemId) async {
     final db = await _db;
-    await db.delete('menu_items', where: 'id = ?', whereArgs: [itemId]);
+    await db.transaction((txn) async {
+      final item = await _loadItem(txn, itemId);
+      if (item == null) return;
+      await txn.delete('menu_items', where: 'id = ?', whereArgs: [itemId]);
+      await _log(
+        txn,
+        AuditAction.itemDeleted,
+        details: '${item.name}: ${describeSizes(item.sizes)}',
+        relatedId: itemId,
+      );
+    });
     _menuChanged();
   }
 
@@ -605,6 +754,12 @@ class DatabaseService {
     await db.transaction((txn) async {
       final sortOrder = await _nextSortOrder(txn, 'categories');
       await txn.insert('categories', category.toMap(sortOrder: sortOrder));
+      await _log(
+        txn,
+        AuditAction.categoryAdded,
+        details: name,
+        relatedId: category.id,
+      );
     });
     _menuChanged();
     return category;
@@ -614,15 +769,26 @@ class DatabaseService {
   /// the name).
   Future<void> renameCategory(String categoryId, String name) async {
     final db = await _db;
-    final changed = await db.update(
-      'categories',
-      {'name': name},
-      where: 'id = ?',
-      whereArgs: [categoryId],
-    );
-    if (changed == 0) {
-      throw StateError('No category with id "$categoryId"');
-    }
+    await db.transaction((txn) async {
+      final oldName = await _nameOf(txn, 'categories', categoryId);
+      if (oldName == null) {
+        throw StateError('No category with id "$categoryId"');
+      }
+      await txn.update(
+        'categories',
+        {'name': name},
+        where: 'id = ?',
+        whereArgs: [categoryId],
+      );
+      if (oldName != name) {
+        await _log(
+          txn,
+          AuditAction.categoryRenamed,
+          details: '"$oldName" → "$name"',
+          relatedId: categoryId,
+        );
+      }
+    });
     _menuChanged();
   }
 
@@ -641,7 +807,15 @@ class DatabaseService {
       if (itemCount != 0) {
         throw StateError('Category "$categoryId" still has $itemCount items');
       }
+      final name = await _nameOf(txn, 'categories', categoryId);
+      if (name == null) return;
       await txn.delete('categories', where: 'id = ?', whereArgs: [categoryId]);
+      await _log(
+        txn,
+        AuditAction.categoryDeleted,
+        details: name,
+        relatedId: categoryId,
+      );
     });
     _menuChanged();
   }
@@ -649,7 +823,11 @@ class DatabaseService {
   /// Saves a new order for the category tabs: [categoryIds] is every
   /// category, in order.
   Future<void> reorderCategories(List<String> categoryIds) async {
-    await _saveOrder('categories', categoryIds);
+    await _saveOrder(
+      'categories',
+      categoryIds,
+      AuditAction.categoriesReordered,
+    );
     _menuChanged();
   }
 
@@ -668,6 +846,12 @@ class DatabaseService {
     await db.transaction((txn) async {
       final sortOrder = await _nextSortOrder(txn, 'add_ons');
       await txn.insert('add_ons', saved.toMap(sortOrder: sortOrder));
+      await _log(
+        txn,
+        AuditAction.addOnAdded,
+        details: '${saved.name} ${formatPeso(saved.price)}',
+        relatedId: saved.id,
+      );
     });
     _menuChanged();
     return saved;
@@ -675,18 +859,47 @@ class DatabaseService {
 
   /// Saves a new name or price. Items that offer it keep offering it; past
   /// sales keep the name and price they were sold with.
+  ///
+  /// A new name is logged as "Add-on edited", a new price as "Price
+  /// changed" (like item prices).
   Future<void> updateAddOn(AddOn addOn) async {
     _checkAddOnPrice(addOn);
     final db = await _db;
-    final changed = await db.update(
-      'add_ons',
-      {'name': addOn.name, 'price': addOn.price},
-      where: 'id = ?',
-      whereArgs: [addOn.id],
-    );
-    if (changed == 0) {
-      throw StateError('No add-on with id "${addOn.id}"');
-    }
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        'add_ons',
+        where: 'id = ?',
+        whereArgs: [addOn.id],
+      );
+      if (rows.isEmpty) {
+        throw StateError('No add-on with id "${addOn.id}"');
+      }
+      final before = AddOn.fromMap(rows.first);
+      await txn.update(
+        'add_ons',
+        {'name': addOn.name, 'price': addOn.price},
+        where: 'id = ?',
+        whereArgs: [addOn.id],
+      );
+      if (before.name != addOn.name) {
+        await _log(
+          txn,
+          AuditAction.addOnEdited,
+          details: '"${before.name}" → "${addOn.name}"',
+          relatedId: addOn.id,
+        );
+      }
+      if (before.price != addOn.price) {
+        await _log(
+          txn,
+          AuditAction.priceChanged,
+          details:
+              '${addOn.name} (add-on): ${formatPeso(before.price)} → '
+              '${formatPeso(addOn.price)}',
+          relatedId: addOn.id,
+        );
+      }
+    });
     _menuChanged();
   }
 
@@ -694,13 +907,23 @@ class DatabaseService {
   /// with it, ON DELETE CASCADE); past sales keep their copy.
   Future<void> deleteAddOn(String addOnId) async {
     final db = await _db;
-    await db.delete('add_ons', where: 'id = ?', whereArgs: [addOnId]);
+    await db.transaction((txn) async {
+      final name = await _nameOf(txn, 'add_ons', addOnId);
+      if (name == null) return;
+      await txn.delete('add_ons', where: 'id = ?', whereArgs: [addOnId]);
+      await _log(
+        txn,
+        AuditAction.addOnDeleted,
+        details: name,
+        relatedId: addOnId,
+      );
+    });
     _menuChanged();
   }
 
   /// Saves a new order for the add-on list.
   Future<void> reorderAddOns(List<String> addOnIds) async {
-    await _saveOrder('add_ons', addOnIds);
+    await _saveOrder('add_ons', addOnIds, AuditAction.addOnsReordered);
     _menuChanged();
   }
 
@@ -743,7 +966,16 @@ class DatabaseService {
         await txn.delete('menu_items', where: 'id = ?', whereArgs: [itemId]);
         created.add(addOn);
       }
+      final categoryName = await _nameOf(txn, 'categories', categoryId);
       await txn.delete('categories', where: 'id = ?', whereArgs: [categoryId]);
+      await _log(
+        txn,
+        AuditAction.categoryMovedToAddOns,
+        details:
+            '${categoryName ?? categoryId}: '
+            '${created.map((a) => a.name).join(', ')}',
+        relatedId: categoryId,
+      );
     });
     _menuChanged();
     return created;
@@ -756,6 +988,65 @@ class DatabaseService {
   }
 
   // ---------- Helpers ----------
+
+  /// Writes one activity log entry. Pass the transaction ([txn]) so the
+  /// entry is saved together with the change it describes.
+  ///
+  /// Dart note: `Object?` accepts any value, so callers can pass a sale
+  /// number (int) or a menu id (String); it is saved as text.
+  Future<void> _log(
+    DatabaseExecutor txn,
+    AuditAction action, {
+    String details = '',
+    Object? relatedId,
+    AuditActor actor = AuditActor.owner,
+  }) async {
+    final entry = AuditEntry(
+      createdAt: _clock(),
+      actor: actor,
+      action: action,
+      details: details,
+      relatedId: relatedId?.toString(),
+    );
+    await txn.insert('audit_log', entry.toMap());
+  }
+
+  /// The `name` of the row with [id] in [table], or null if there is none.
+  static Future<String?> _nameOf(
+    DatabaseExecutor db,
+    String table,
+    String id,
+  ) async {
+    final rows = await db.query(
+      table,
+      columns: ['name'],
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    return rows.isEmpty ? null : rows.first['name'] as String;
+  }
+
+  /// One menu item with its sizes and add-on ids, or null if there is none.
+  static Future<MenuItem?> _loadItem(DatabaseExecutor db, String id) async {
+    final rows = await db.query('menu_items', where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) return null;
+    final sizeRows = await db.query(
+      'menu_item_sizes',
+      where: 'menu_item_id = ?',
+      whereArgs: [id],
+      orderBy: 'sort_order, id',
+    );
+    final linkRows = await db.query(
+      'menu_item_add_ons',
+      where: 'menu_item_id = ?',
+      whereArgs: [id],
+    );
+    return MenuItem.fromMap(
+      rows.first,
+      sizes: sizeRows.map(MenuSize.fromMap).toList(),
+      addOnIds: [for (final row in linkRows) row['add_on_id'] as String],
+    );
+  }
 
   /// Every item needs at least one size, and prices can't be negative.
   /// The edit panel checks this too; this is the last line of defence.
@@ -877,7 +1168,140 @@ class DatabaseService {
       for (final row in itemRows)
         SaleItem.fromMap(row, addOns: addOnsByItem[row['id']] ?? const []),
     ];
-    return Sale.fromMap(saleRows.first, items);
+
+    // The void or refund record, if there is one (at most one per sale).
+    final reversalRows = await db.query(
+      'sale_reversals',
+      where: 'sale_id = ?',
+      whereArgs: [id],
+    );
+    return Sale.fromMap(
+      saleRows.first,
+      items,
+      reversal: reversalRows.isEmpty
+          ? null
+          : SaleReversal.fromMap(reversalRows.first),
+    );
+  }
+
+  // ---------- Voids and refunds ----------
+
+  /// Voids or refunds the whole sale [saleId] and returns the record.
+  ///
+  /// This method only records it. Checking the owner PIN and asking
+  /// "are you sure?" is the screen's job, before calling this.
+  ///
+  /// In one transaction it:
+  ///   1. saves a `sale_reversals` row (who, when, why, how much),
+  ///   2. changes the sale's status to voided or refunded,
+  ///   3. writes an activity log entry.
+  /// The sale itself (items, totals, payment) is never changed or deleted.
+  ///
+  /// Throws (and changes nothing) if the sale doesn't exist, was already
+  /// voided or refunded, or the reason is "Other" without a note.
+  Future<SaleReversal> reverseSale({
+    required int saleId,
+    required ReversalType type,
+    required ReversalReason reason,
+    String? note,
+    AuditActor actor = AuditActor.owner,
+  }) async {
+    // Dart note: `?.trim()` trims only if note isn't null.
+    final cleanNote = note?.trim();
+    final hasNote = cleanNote != null && cleanNote.isNotEmpty;
+    if (reason == ReversalReason.other && !hasNote) {
+      throw ArgumentError('Please describe the reason.');
+    }
+
+    final db = await _db;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'sales',
+        columns: ['total', 'status'],
+        where: 'id = ?',
+        whereArgs: [saleId],
+      );
+      if (rows.isEmpty) {
+        throw StateError('No sale #$saleId');
+      }
+      final status = SaleStatus.fromDbValue(rows.first['status'] as String);
+      if (status != SaleStatus.paid) {
+        throw StateError(
+          'Sale #$saleId is already ${status.label.toLowerCase()}.',
+        );
+      }
+
+      final reversal = SaleReversal(
+        saleId: saleId,
+        type: type,
+        reason: reason,
+        note: hasNote ? cleanNote : null,
+        amount: rows.first['total'] as int,
+        actor: actor,
+        createdAt: _clock(),
+      );
+      await txn.insert('sale_reversals', reversal.toMap());
+      await txn.update(
+        'sales',
+        {'status': type.resultingStatus.dbValue},
+        where: 'id = ?',
+        whereArgs: [saleId],
+      );
+      await _log(
+        txn,
+        type == ReversalType.voidSale
+            ? AuditAction.saleVoided
+            : AuditAction.saleRefunded,
+        details:
+            'Order #$saleId, ${formatPeso(reversal.amount)}: '
+            '${reversal.reasonText}',
+        relatedId: saleId,
+        actor: actor,
+      );
+      return reversal;
+    });
+  }
+
+  // ---------- Activity log ----------
+
+  /// Adds an entry to the activity log, for events that don't change the
+  /// database otherwise (owner mode unlocked, a wrong PIN).
+  Future<void> addAuditEntry(
+    AuditAction action, {
+    required AuditActor actor,
+    String details = '',
+    Object? relatedId,
+  }) async {
+    final db = await _db;
+    await _log(
+      db,
+      action,
+      actor: actor,
+      details: details,
+      relatedId: relatedId,
+    );
+  }
+
+  /// Activity log entries from [from] up to (not including) [to], newest
+  /// first. [limit] and [offset] load a long log a page at a time.
+  Future<List<AuditEntry>> getAuditLog({
+    required DateTime from,
+    required DateTime to,
+    int limit = 100,
+    int offset = 0,
+  }) async {
+    final db = await _db;
+    final rows = await db.query(
+      'audit_log',
+      where: 'created_at >= ? AND created_at < ?',
+      whereArgs: [from.millisecondsSinceEpoch, to.millisecondsSinceEpoch],
+      // Newest first; `id` breaks ties between entries in the same
+      // millisecond so they keep the order they were written in.
+      orderBy: 'created_at DESC, id DESC',
+      limit: limit,
+      offset: offset,
+    );
+    return rows.map(AuditEntry.fromMap).toList();
   }
 
   /// Closes the database. The app itself doesn't need to call this (the

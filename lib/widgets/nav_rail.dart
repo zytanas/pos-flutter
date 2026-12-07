@@ -66,7 +66,13 @@ class AppNavRail extends StatelessWidget {
           ),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight: constraints.maxHeight - AppSpacing.s16 * 2,
+              // Never below 0: on Android the very first frame is drawn
+              // before the window has a size (height 0), and a negative
+              // minimum height is an error.
+              minHeight: (constraints.maxHeight - AppSpacing.s16 * 2).clamp(
+                0,
+                double.infinity,
+              ),
             ),
             child: IntrinsicHeight(child: _buildItems()),
           ),

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:pos_flutter/models/audit_entry.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/owner_pin_service.dart';
 
@@ -91,4 +92,41 @@ void main() {
     }
     expect(pins.lockoutRemaining, isNull);
   });
+
+  test(
+    'setting the PIN, unlocks and wrong PINs go to the activity log',
+    () async {
+      final pins = service();
+      await pins.setFirstPin('2468');
+      await pins.check('2468');
+      for (var i = 0; i < OwnerPinService.maxAttempts; i++) {
+        await pins.check('0000');
+      }
+      // Refused during the lockout: the PIN isn't checked, so not logged.
+      await pins.check('2468');
+
+      final log = await db.getAuditLog(
+        from: DateTime(2000),
+        to: DateTime(2100),
+      );
+      final oldestFirst = [
+        for (final e in log.reversed) (e.action, e.actor, e.details),
+      ];
+      expect(oldestFirst, [
+        (AuditAction.ownerPinSet, AuditActor.owner, ''),
+        (AuditAction.ownerUnlocked, AuditActor.owner, ''),
+        (AuditAction.pinFailed, AuditActor.cashier, 'Attempt 1 of 5'),
+        (AuditAction.pinFailed, AuditActor.cashier, 'Attempt 2 of 5'),
+        (AuditAction.pinFailed, AuditActor.cashier, 'Attempt 3 of 5'),
+        (AuditAction.pinFailed, AuditActor.cashier, 'Attempt 4 of 5'),
+        (
+          AuditAction.pinFailed,
+          AuditActor.cashier,
+          'Attempt 5 of 5, locked for 30 seconds',
+        ),
+      ]);
+      // The PIN itself is never written to the log.
+      expect(log.any((e) => e.details.contains('0000')), isFalse);
+    },
+  );
 }

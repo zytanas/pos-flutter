@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:pos_flutter/models/audit_entry.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/utils/pin_hash.dart';
 
@@ -19,6 +20,9 @@ enum PinCheckResult {
 /// Only a hash of the PIN is stored (see utils/pin_hash.dart). After
 /// [maxAttempts] wrong tries in a row, checking is refused for
 /// [lockoutDuration], so nobody can try all PINs quickly at the counter.
+///
+/// Every unlock and every wrong PIN is written to the activity log. Tries
+/// refused during a lockout are not (the PIN wasn't checked).
 ///
 /// Phase 9 adds changing the PIN and cashier PINs.
 class OwnerPinService {
@@ -57,6 +61,11 @@ class OwnerPinService {
     // screen doesn't freeze for the third of a second it takes.
     final hash = await compute(createPinHash, pin);
     await _database.setSetting(_settingKey, hash);
+    // Setting the first PIN also opens owner mode (see OwnerPinScreen).
+    await _database.addAuditEntry(
+      AuditAction.ownerPinSet,
+      actor: AuditActor.owner,
+    );
   }
 
   /// How long until PINs can be tried again, or null if they can now.
@@ -80,14 +89,26 @@ class OwnerPinService {
     if (ok) {
       _wrongAttempts = 0;
       _lockedUntil = null;
+      await _database.addAuditEntry(
+        AuditAction.ownerUnlocked,
+        actor: AuditActor.owner,
+      );
       return PinCheckResult.correct;
     }
 
     _wrongAttempts++;
+    var details = 'Attempt $_wrongAttempts of $maxAttempts';
     if (_wrongAttempts >= maxAttempts) {
       _wrongAttempts = 0;
       _lockedUntil = _clock().add(lockoutDuration);
+      details += ', locked for ${lockoutDuration.inSeconds} seconds';
     }
+    // Logged as cashier: whoever typed it hasn't proved they're the owner.
+    await _database.addAuditEntry(
+      AuditAction.pinFailed,
+      actor: AuditActor.cashier,
+      details: details,
+    );
     return PinCheckResult.wrong;
   }
 }
