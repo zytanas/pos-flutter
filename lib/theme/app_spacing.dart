@@ -103,6 +103,14 @@ class AppSizes {
   /// The Void / Refund dialog (reason picker and amount).
   static const double reverseDialogWidth = 520;
 
+  /// Settings: the section list on the left (as wide as Menu
+  /// management's category column) and each row in it (56, so it's a
+  /// comfortable tap target), and the most a form grows to on wide
+  /// screens. Settings → Receipt's preview uses [receiptPanelWidth].
+  static const double settingsNavWidth = 220;
+  static const double settingsNavRowHeight = 56;
+  static const double settingsFormMaxWidth = 560;
+
   /// The owner PIN screen: the keypad column, and each PIN dot.
   static const double pinPadWidth = 320;
   static const double pinDot = 14;

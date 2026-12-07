@@ -1105,6 +1105,40 @@ class DatabaseService {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// Every stored setting as key → value (the owner PIN's hash included;
+  /// AppSettings.fromMap picks out only the keys it knows).
+  Future<Map<String, String>> getAllSettings() async {
+    final db = await _db;
+    final rows = await db.query('app_settings');
+    return {
+      for (final row in rows) row['key'] as String: row['value'] as String,
+    };
+  }
+
+  /// Saves several settings at once and writes one activity log entry
+  /// ([auditDetails], e.g. 'Store name: "A" → "B"'). Both happen in one
+  /// transaction: the change is never saved without its log entry.
+  ///
+  /// Never pass PINs here: their hashes are saved with [setSetting] and
+  /// must not end up in the log.
+  Future<void> saveSettings(
+    Map<String, String> values, {
+    required String auditDetails,
+  }) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      // Dart note: `MapEntry(:key, :value)` unpacks each entry into two
+      // variables, like JS `for (const [key, value] of Object.entries(m))`.
+      for (final MapEntry(:key, :value) in values.entries) {
+        await txn.insert('app_settings', {
+          'key': key,
+          'value': value,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await _log(txn, AuditAction.settingsChanged, details: auditDetails);
+    });
+  }
+
   // ---------- Sales ----------
 
   /// Saves a sale with all its items and their add-ons. Returns the new

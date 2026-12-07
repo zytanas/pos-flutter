@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/screens/app_shell.dart';
 import 'package:pos_flutter/services/database_service.dart';
+import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/theme/app_theme.dart';
 
 // Dart note: `main()` is where every Dart program starts. It is `async` so
@@ -19,14 +20,26 @@ Future<void> main() async {
   ]);
 
   // One database service for the whole app. The database file is opened
-  // (and created + seeded on first launch) the first time it's used.
-  runApp(PosApp(databaseService: DatabaseService()));
+  // (and created + seeded on first launch) the first time it's used, which
+  // here is loading the owner's settings (store name, receipt options).
+  final databaseService = DatabaseService();
+  final settingsService = SettingsService(databaseService);
+  await settingsService.load();
+
+  runApp(
+    PosApp(databaseService: databaseService, settingsService: settingsService),
+  );
 }
 
 class PosApp extends StatelessWidget {
   final DatabaseService databaseService;
+  final SettingsService settingsService;
 
-  const PosApp({super.key, required this.databaseService});
+  const PosApp({
+    super.key,
+    required this.databaseService,
+    required this.settingsService,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +47,10 @@ class PosApp extends StatelessWidget {
       title: 'POS',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
-      home: AppShell(databaseService: databaseService),
+      home: AppShell(
+        databaseService: databaseService,
+        settingsService: settingsService,
+      ),
     );
   }
 }

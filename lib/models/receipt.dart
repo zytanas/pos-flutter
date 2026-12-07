@@ -1,7 +1,7 @@
+import 'package:pos_flutter/models/app_settings.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale.dart';
-import 'package:pos_flutter/models/store_info.dart';
 
 /// Everything printed on a receipt: the store details plus one saved sale.
 ///
@@ -17,10 +17,15 @@ class Receipt {
   static const String orderSlipNotice =
       'THIS IS AN ORDER SLIP, NOT AN OFFICIAL RECEIPT';
 
+  /// The store details at the top. An empty value prints no line (e.g.
+  /// the address when the owner turned it off in Settings → Receipt).
   final String storeName;
   final String storeAddress;
   final String storeContact;
-  final String thankYouMessage;
+  final String storeTin;
+
+  /// The last line, e.g. "Thank you!" (Settings → Receipt).
+  final String footer;
 
   /// The sale's id in the database.
   final int orderNumber;
@@ -46,7 +51,8 @@ class Receipt {
     required this.storeName,
     required this.storeAddress,
     required this.storeContact,
-    required this.thankYouMessage,
+    this.storeTin = '',
+    required this.footer,
     required this.orderNumber,
     required this.dateTime,
     required this.items,
@@ -61,17 +67,23 @@ class Receipt {
   /// The sale must have its `id` (the order number), so it has to come from
   /// the database or from `sale.withId(...)`. An unsaved sale throws an
   /// error, because a receipt without an order number would be useless.
-  factory Receipt.fromSale(Sale sale, {required StoreInfo store}) {
+  ///
+  /// The store details and footer come from the owner's [settings]; the
+  /// address and contact are left out when they're turned off there.
+  factory Receipt.fromSale(Sale sale, {required AppSettings settings}) {
     final orderNumber = sale.id;
     if (orderNumber == null) {
       throw ArgumentError('Only a saved sale (with an id) has a receipt.');
     }
 
+    final store = settings.store;
+    final options = settings.receipt;
     return Receipt(
       storeName: store.name,
-      storeAddress: store.address,
-      storeContact: store.contact,
-      thankYouMessage: store.thankYouMessage,
+      storeAddress: options.showAddress ? store.address : '',
+      storeContact: options.showContact ? store.contact : '',
+      storeTin: store.tin.trim(),
+      footer: options.footer,
       orderNumber: orderNumber,
       dateTime: sale.createdAt,
       items: sale.items,

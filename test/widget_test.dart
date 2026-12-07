@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:pos_flutter/main.dart';
+import 'package:pos_flutter/models/app_settings.dart';
 import 'package:pos_flutter/models/audit_entry.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/menu_item.dart';
@@ -14,6 +15,7 @@ import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/owner_pin_service.dart';
+import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
 import 'package:pos_flutter/widgets/app_text_field.dart';
@@ -28,11 +30,15 @@ import 'package:pos_flutter/widgets/receipt_paper.dart';
 import 'package:pos_flutter/widgets/sale_detail_panel.dart';
 import 'package:pos_flutter/widgets/sales_table.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
+import 'package:pos_flutter/widgets/settings_nav.dart';
 
 void main() {
   // Tests run on the PC, not on Android, so they use the "ffi" version of
   // SQLite instead of the Android one.
   late DatabaseService db;
+
+  /// Made by openApp, from the `db` of the test.
+  late SettingsService settings;
 
   setUp(() {
     db = DatabaseService(
@@ -67,7 +73,12 @@ void main() {
     // the fake clock never finishes.
     await tester.runAsync(() => db.getMenu());
 
-    await tester.pumpWidget(PosApp(databaseService: db));
+    settings = SettingsService(db);
+    await tester.runAsync(() => settings.load());
+
+    await tester.pumpWidget(
+      PosApp(databaseService: db, settingsService: settings),
+    );
     await pumpUntilFound(tester, find.text('Americano'));
   }
 
@@ -1775,6 +1786,167 @@ void main() {
         await tester.pump();
       }
       expect(find.text('#0001'), findsOneWidget);
+    });
+  });
+
+  group('Settings', () {
+    /// Sets the owner PIN 2468, opens Settings and unlocks it.
+    Future<void> openSettings(WidgetTester tester) async {
+      await tester.runAsync(() => OwnerPinService(db).setFirstPin('2468'));
+      await openApp(tester);
+      await goTo(tester, 'Settings');
+      await typePin(tester, '2468');
+      await tester.tap(find.text('Unlock'));
+      await pumpUntilFound(
+        tester,
+        find.text('Printed at the top of every receipt.'),
+      );
+      // Owner mode also opened Menu management (hidden behind Settings).
+      // Let it finish loading, or its spinner keeps pumpAndSettle busy.
+      await pumpUntilFound(
+        tester,
+        find.byType(MenuItemRow, skipOffstage: false),
+      );
+    }
+
+    /// The row for [label] in the Settings list on the left. (Section
+    /// titles like "Store info" also appear on the right.)
+    Finder navRow(String label) => find.widgetWithText(SettingsNavTile, label);
+
+    /// Taps a section in the Settings list on the left.
+    Future<void> openSection(WidgetTester tester, String label) async {
+      await tester.tap(navRow(label));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> save(WidgetTester tester, String message) async {
+      await tester.tap(find.text('Save changes'));
+      await pumpUntilFound(tester, find.text(message));
+    }
+
+    String preview(WidgetTester tester) =>
+        tester.widget<ReceiptPaper>(find.byType(ReceiptPaper)).text;
+
+    testWidgets('sections on the left; Store info checks and saves', (
+      WidgetTester tester,
+    ) async {
+      await openSettings(tester);
+
+      // Every section is listed; Store info is open, nothing to save yet.
+      for (final label in [
+        'Store info',
+        'Receipt',
+        'Discounts & VAT',
+        'Staff & PINs',
+        'Backup & restore',
+        'Printer',
+        'Activity log',
+        'About',
+      ]) {
+        expect(navRow(label), findsOneWidget);
+      }
+      expect(find.text('Owner mode'), findsOneWidget);
+      expect(buttonLabelled(tester, 'Save changes').onPressed, isNull);
+
+      // The name is required, and a TIN needs 9, 12 or 14 digits.
+      await tester.enterText(field('Store name'), '  ');
+      await tester.enterText(field('TIN (optional)'), '123-456');
+      await tester.pump();
+      expect(find.text('Unsaved changes'), findsOneWidget);
+      await tester.tap(find.text('Save changes'));
+      await tester.pump();
+      expect(find.text('Enter the store name.'), findsOneWidget);
+      expect(
+        find.text('A TIN has 9 digits, or 12 or 14 with the branch code.'),
+        findsOneWidget,
+      );
+      expect(settings.current, AppSettings.defaults);
+
+      await tester.enterText(field('Store name'), 'Kape Kanto');
+      await tester.enterText(field('TIN (optional)'), '123-456-789-000');
+      await tester.pump();
+      expect(find.text('Enter the store name.'), findsNothing);
+      await save(tester, 'Store info saved.');
+      expect(settings.current.store.name, 'Kape Kanto');
+      expect(settings.current.store.tin, '123-456-789-000');
+      expect(find.text('All changes saved'), findsOneWidget);
+
+      // Leaving with unsaved changes asks first.
+      await tester.enterText(field('Contact number'), '0917 000 0000');
+      await tester.pump();
+      await openSection(tester, 'Receipt');
+      expect(find.text('Discard changes?'), findsOneWidget);
+      await tester.tap(find.text('Keep editing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Printed at the top of every receipt.'), findsOneWidget);
+
+      // (The save bar has a Discard button too; tap the dialog's.)
+      await openSection(tester, 'Receipt');
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Discard'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Footer message'), findsOneWidget);
+      expect(settings.current.store.contact, isNot('0917 000 0000'));
+
+      // The change is in the activity log, with old and new values.
+      final log = await tester.runAsync(
+        () => db.getAuditLog(from: DateTime(2000), to: DateTime(2100)),
+      );
+      final entry = log!.singleWhere(
+        (e) => e.action == AuditAction.settingsChanged,
+      );
+      expect(entry.details, contains('"Your Store Name" → "Kape Kanto"'));
+    });
+
+    testWidgets('Receipt: live preview, then save', (
+      WidgetTester tester,
+    ) async {
+      await openSettings(tester);
+      await openSection(tester, 'Receipt');
+
+      // The preview uses the saved store details and the 58mm width.
+      expect(find.text('Receipt preview · 58mm'), findsOneWidget);
+      expect(preview(tester), contains('Your Store Name'));
+      expect(preview(tester), contains('123 Sample St.'));
+      expect(preview(tester), contains('-' * 32));
+
+      // Every change shows in the preview right away, before saving.
+      await tester.enterText(field('Footer message'), 'Salamat po!');
+      await tester.tap(find.text('Store address'));
+      await tester.tap(find.text('80mm'));
+      await tester.pump();
+      expect(find.text('Receipt preview · 80mm'), findsOneWidget);
+      expect(preview(tester), contains('Salamat po!'));
+      expect(preview(tester), isNot(contains('123 Sample St.')));
+      expect(preview(tester), contains('-' * 48));
+      expect(settings.current.receipt, AppSettings.defaults.receipt);
+
+      // Discard puts the saved choices back.
+      await tester.tap(find.text('Discard'));
+      await tester.pump();
+      expect(find.text('Receipt preview · 58mm'), findsOneWidget);
+      expect(preview(tester), contains('123 Sample St.'));
+
+      await tester.tap(find.text('80mm'));
+      await tester.pump();
+      await save(tester, 'Receipt settings saved.');
+      expect(settings.current.receipt.paperWidth, PaperWidth.mm80);
+
+      // Receipts elsewhere use it too (Order complete after a sale).
+      await goTo(tester, 'Order');
+      await addItem(tester, 'Ensaymada');
+      await tester.tap(find.text('Charge ₱65.00'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Exact'));
+      await tester.pump();
+      await tester.tap(confirmButton());
+      await pumpUntilFound(tester, find.byType(OrderCompleteScreen));
+      expect(find.text('Receipt preview · 80mm'), findsOneWidget);
+      expect(preview(tester), contains('-' * 48));
     });
   });
 }

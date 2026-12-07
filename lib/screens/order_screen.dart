@@ -8,6 +8,7 @@ import 'package:pos_flutter/screens/item_options_dialog.dart';
 import 'package:pos_flutter/screens/order_complete_screen.dart';
 import 'package:pos_flutter/screens/payment_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
+import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
 import 'package:pos_flutter/theme/app_text_styles.dart';
@@ -31,7 +32,14 @@ class OrderScreen extends StatefulWidget {
   /// Where the menu is loaded from and where sales are saved.
   final DatabaseService databaseService;
 
-  const OrderScreen({super.key, required this.databaseService});
+  /// The owner's settings, for the receipt on the Order complete screen.
+  final SettingsService settingsService;
+
+  const OrderScreen({
+    super.key,
+    required this.databaseService,
+    required this.settingsService,
+  });
 
   @override
   State<OrderScreen> createState() => _OrderScreenState();
@@ -320,7 +328,10 @@ class _OrderScreenState extends State<OrderScreen> {
     // "New order" button calls `pop` to come back here.
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (context) => OrderCompleteScreen(sale: savedSale),
+        builder: (context) => OrderCompleteScreen(
+          sale: savedSale,
+          settings: widget.settingsService.current,
+        ),
       ),
     );
   }

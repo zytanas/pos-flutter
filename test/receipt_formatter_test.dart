@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:pos_flutter/models/app_settings.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/receipt.dart';
@@ -8,14 +9,18 @@ import 'package:pos_flutter/models/store_info.dart';
 import 'package:pos_flutter/services/receipt_formatter.dart';
 import 'package:pos_flutter/utils/currency.dart';
 
-// Test data. Fixed values (not the placeholders in store_settings.dart), so
+// Test data. Fixed values (not the defaults in store_settings.dart), so
 // changing the real store details never breaks these tests.
 
 const store = StoreInfo(
   name: 'Kape Kanto',
   address: '12 Rizal St., Brgy. Malinis, Quezon City',
   contact: '0917 123 4567',
-  thankYouMessage: 'Thank you!',
+);
+
+const settings = AppSettings(
+  store: store,
+  receipt: ReceiptSettings(footer: 'Thank you!'),
 );
 
 const formatter = ReceiptFormatter();
@@ -48,7 +53,7 @@ Sale saleOf(
 }
 
 List<String> format(Sale sale) =>
-    formatter.formatLines(Receipt.fromSale(sale, store: store));
+    formatter.formatLines(Receipt.fromSale(sale, settings: settings));
 
 /// Checks the 32-column rule on every line.
 void expectFitsPaper(List<String> lines) {
@@ -423,22 +428,24 @@ void main() {
     test('needs a saved sale (with an order number)', () {
       final unsaved = Sale.fromCart(const [], payment: const Payment.gcash());
       expect(
-        () => Receipt.fromSale(unsaved, store: store),
+        () => Receipt.fromSale(unsaved, settings: settings),
         throwsArgumentError,
       );
     });
 
     test('a blank store contact prints no line', () {
-      const noContact = StoreInfo(
-        name: 'Kape Kanto',
-        address: 'Quezon City',
-        contact: '',
-        thankYouMessage: 'Salamat po!',
+      const noContact = AppSettings(
+        store: StoreInfo(
+          name: 'Kape Kanto',
+          address: 'Quezon City',
+          contact: '',
+        ),
+        receipt: ReceiptSettings(footer: 'Salamat po!'),
       );
       final lines = formatter.formatLines(
         Receipt.fromSale(
           saleOf([item('Americano', 12000, 1)], payment: const Payment.gcash()),
-          store: noContact,
+          settings: noContact,
         ),
       );
       expect(lines.take(3), [
@@ -450,13 +457,77 @@ void main() {
     });
   });
 
+  group('Store details from Settings', () {
+    final sale = saleOf([
+      item('Americano', 12000, 1),
+    ], payment: const Payment.gcash());
+
+    test('a TIN prints centered under the contact number', () {
+      final withTin = settings.copyWith(
+        store: store.copyWith(tin: '123-456-789-000'),
+      );
+      final lines = formatter.formatLines(
+        Receipt.fromSale(sale, settings: withTin),
+      );
+      expect(lines.take(6), [
+        '           Kape Kanto',
+        '  12 Rizal St., Brgy. Malinis,',
+        '          Quezon City',
+        '         0917 123 4567',
+        '      TIN 123-456-789-000',
+        '',
+      ]);
+    });
+
+    test('hidden address and contact are left out; the name stays', () {
+      final hidden = settings.copyWith(
+        receipt: settings.receipt.copyWith(
+          showAddress: false,
+          showContact: false,
+        ),
+      );
+      final lines = formatter.formatLines(
+        Receipt.fromSale(sale, settings: hidden),
+      );
+      expect(lines.take(3), [
+        '           Kape Kanto',
+        '',
+        '           ORDER SLIP',
+      ]);
+    });
+
+    test('the footer message is the last line', () {
+      final custom = settings.copyWith(
+        receipt: settings.receipt.copyWith(footer: 'Salamat po! Balik kayo.'),
+      );
+      final lines = formatter.formatLines(
+        Receipt.fromSale(sale, settings: custom),
+      );
+      expect(lines.last, '    Salamat po! Balik kayo.');
+    });
+
+    test('formatReceipt uses the paper width from the settings', () {
+      final narrow = formatReceipt(sale, settings).split('\n');
+      final wide = formatReceipt(
+        sale,
+        settings.copyWith(
+          receipt: settings.receipt.copyWith(paperWidth: PaperWidth.mm80),
+        ),
+      ).split('\n');
+
+      expect(narrow, contains('-' * 32));
+      expect(wide, contains('-' * 48));
+      expect(wide.every((line) => line.length <= 48), isTrue);
+    });
+  });
+
   group('Other paper widths', () {
     test('an 80mm (48-column) formatter uses the wider width', () {
       const wide = ReceiptFormatter(width: 48);
       final lines = wide.formatLines(
         Receipt.fromSale(
           saleOf([item('Americano', 12000, 1)], payment: const Payment.gcash()),
-          store: store,
+          settings: settings,
         ),
       );
       expect(lines, contains('-' * 48));

@@ -1,10 +1,22 @@
+import 'package:pos_flutter/models/app_settings.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/receipt.dart';
+import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/utils/date_time_format.dart';
 
 /// Characters per line on a 58mm thermal printer (with the standard font).
 const int receipt58mmWidth = 32;
+
+/// The receipt of a saved [sale] as text, laid out with the owner's
+/// [settings]: store details, footer and paper width. Every receipt
+/// preview uses this, and the printer will get the same text in phase 7.
+String formatReceipt(Sale sale, AppSettings settings) {
+  final formatter = ReceiptFormatter(
+    width: settings.receipt.paperWidth.columns,
+  );
+  return formatter.format(Receipt.fromSale(sale, settings: settings));
+}
 
 /// Lays out a [Receipt] as plain text lines for a thermal printer:
 ///
@@ -13,6 +25,7 @@ const int receipt58mmWidth = 32;
 ///  123 Sample St., Brgy. Sample,
 ///               City
 ///          0900 000 0000
+///       TIN 123-456-789-000
 ///
 ///            ORDER SLIP
 /// --------------------------------
@@ -36,6 +49,9 @@ const int receipt58mmWidth = 32;
 ///
 ///            Thank you!
 /// ```
+///
+/// Empty address, contact and TIN lines are left out: the TIN is optional,
+/// and the owner can hide the address and contact in Settings → Receipt.
 ///
 /// With a Senior Citizen/PWD discount, these lines go under the subtotal:
 ///
@@ -77,6 +93,9 @@ class ReceiptFormatter {
     lines.addAll(_centered(receipt.storeName));
     lines.addAll(_centered(receipt.storeAddress));
     lines.addAll(_centered(receipt.storeContact));
+    if (receipt.storeTin.isNotEmpty) {
+      lines.addAll(_centered('TIN ${receipt.storeTin}'));
+    }
     lines.add('');
     lines.addAll(_centered('ORDER SLIP'));
     lines.add(_divider('-'));
@@ -160,7 +179,7 @@ class ReceiptFormatter {
     // ----- Footer -----
     lines.addAll(_centered(Receipt.orderSlipNotice));
     lines.add('');
-    lines.addAll(_centered(receipt.thankYouMessage));
+    lines.addAll(_centered(receipt.footer));
 
     return lines;
   }

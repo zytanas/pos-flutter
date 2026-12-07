@@ -1,9 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:pos_flutter/config/store_settings.dart';
+import 'package:pos_flutter/models/app_settings.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/payment.dart';
-import 'package:pos_flutter/models/receipt.dart';
 import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/services/receipt_formatter.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
@@ -13,13 +12,14 @@ import 'package:pos_flutter/theme/app_text_styles.dart';
 import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/utils/date_time_format.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
-import 'package:pos_flutter/widgets/receipt_paper.dart';
+import 'package:pos_flutter/widgets/receipt_preview_panel.dart';
 
 /// Shown after a sale is saved ("Order complete + receipt.png").
 ///
 /// Left: a check mark, the order number, how it was paid and, in big
 /// numbers, the change to hand back. Right: the receipt exactly as it will
-/// print on 58mm paper. "New order" goes back to an empty order screen.
+/// print, with the store details and paper width from Settings. "New
+/// order" goes back to an empty order screen.
 ///
 /// It's pushed on top of the app shell, so it covers the navigation rail
 /// and the cashier can't wander off before starting the next order.
@@ -29,7 +29,14 @@ class OrderCompleteScreen extends StatelessWidget {
   /// The saved sale, so `id` (the order number) is filled in.
   final Sale sale;
 
-  const OrderCompleteScreen({super.key, required this.sale});
+  /// The owner's settings, for the receipt preview.
+  final AppSettings settings;
+
+  const OrderCompleteScreen({
+    super.key,
+    required this.sale,
+    required this.settings,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -40,7 +47,10 @@ class OrderCompleteScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(child: _Summary(sale: sale)),
-            _ReceiptPanel(sale: sale),
+            ReceiptPreviewPanel(
+              text: formatReceipt(sale, settings),
+              paperWidth: settings.receipt.paperWidth,
+            ),
           ],
         ),
       ),
@@ -252,59 +262,6 @@ class _AmountCard extends StatelessWidget {
                   ),
                 ),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The right side: "Receipt preview · 58mm" and the receipt itself, which
-/// scrolls when the order is long.
-class _ReceiptPanel extends StatelessWidget {
-  final Sale sale;
-
-  const _ReceiptPanel({required this.sale});
-
-  @override
-  Widget build(BuildContext context) {
-    final receiptText = const ReceiptFormatter().format(
-      Receipt.fromSale(sale, store: storeInfo),
-    );
-
-    return Container(
-      width: AppSizes.receiptPanelWidth,
-      color: AppColors.receiptBackdrop,
-      child: Column(
-        children: [
-          const SizedBox(height: AppSpacing.s32),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                Icons.receipt_long_outlined,
-                size: AppSizes.icon,
-                color: AppColors.text2,
-              ),
-              const SizedBox(width: AppSpacing.s8),
-              Text(
-                'Receipt preview · 58mm',
-                style: AppTextStyles.item.copyWith(color: AppColors.text2),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.s16),
-          Expanded(
-            child: SingleChildScrollView(
-              // Bottom/side padding leaves room for the paper's shadow.
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.s24,
-                0,
-                AppSpacing.s24,
-                AppSpacing.s32,
-              ),
-              child: Center(child: ReceiptPaper(text: receiptText)),
-            ),
           ),
         ],
       ),

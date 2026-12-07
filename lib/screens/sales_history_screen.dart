@@ -11,6 +11,7 @@ import 'package:pos_flutter/screens/activity_log_screen.dart';
 import 'package:pos_flutter/screens/reverse_sale_dialog.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/owner_pin_service.dart';
+import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_radius.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
@@ -47,10 +48,14 @@ class SalesHistoryScreen extends StatefulWidget {
   /// count towards the same lockout as on the owner PIN screen.
   final OwnerPinService pinService;
 
+  /// The store details and receipt options, for "View receipt".
+  final SettingsService settingsService;
+
   const SalesHistoryScreen({
     super.key,
     required this.databaseService,
     required this.pinService,
+    required this.settingsService,
   });
 
   @override
@@ -248,7 +253,11 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   void _viewReceipt() {
     final sale = _selectedSale;
     if (sale == null) return;
-    showReceiptPreviewDialog(context, sale);
+    showReceiptPreviewDialog(
+      context,
+      sale,
+      settings: widget.settingsService.current,
+    );
   }
 
   // ---------- Void and refund ----------

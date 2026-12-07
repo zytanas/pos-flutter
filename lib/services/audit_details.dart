@@ -1,3 +1,4 @@
+import 'package:pos_flutter/models/app_settings.dart';
 import 'package:pos_flutter/models/menu_item.dart';
 import 'package:pos_flutter/utils/currency.dart';
 
@@ -70,6 +71,47 @@ String? describeItemEdits(
   }
   if (changes.isEmpty) return null;
   return '${after.name}: ${changes.join('; ')}';
+}
+
+/// What changed between two versions of the settings, for the activity
+/// log, or null if nothing did:
+///
+///   Store name: "Your Store Name" → "Kape Kanto"; Paper width: 58mm → 80mm
+///
+/// Text values are quoted so a blank one is visible as "".
+String? describeSettingsChanges(AppSettings before, AppSettings after) {
+  final changes = <String>[];
+
+  void text(String label, String oldValue, String newValue) {
+    if (oldValue != newValue) changes.add('$label: "$oldValue" → "$newValue"');
+  }
+
+  void onOff(String label, bool oldValue, bool newValue) {
+    String word(bool value) => value ? 'on' : 'off';
+    if (oldValue != newValue) {
+      changes.add('$label: ${word(oldValue)} → ${word(newValue)}');
+    }
+  }
+
+  final (oldStore, newStore) = (before.store, after.store);
+  text('Store name', oldStore.name, newStore.name);
+  text('Address', oldStore.address, newStore.address);
+  text('Contact number', oldStore.contact, newStore.contact);
+  text('TIN', oldStore.tin, newStore.tin);
+
+  final (oldReceipt, newReceipt) = (before.receipt, after.receipt);
+  text('Receipt footer', oldReceipt.footer, newReceipt.footer);
+  onOff('Show address', oldReceipt.showAddress, newReceipt.showAddress);
+  onOff('Show contact', oldReceipt.showContact, newReceipt.showContact);
+  if (oldReceipt.paperWidth != newReceipt.paperWidth) {
+    changes.add(
+      'Paper width: ${oldReceipt.paperWidth.label} → '
+      '${newReceipt.paperWidth.label}',
+    );
+  }
+
+  if (changes.isEmpty) return null;
+  return changes.join('; ');
 }
 
 /// "Regular · Large", or "one size" for an item with a single unnamed size.

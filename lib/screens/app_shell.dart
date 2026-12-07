@@ -5,8 +5,10 @@ import 'package:pos_flutter/screens/order_screen.dart';
 import 'package:pos_flutter/screens/owner_pin_screen.dart';
 import 'package:pos_flutter/screens/placeholder_screen.dart';
 import 'package:pos_flutter/screens/sales_history_screen.dart';
+import 'package:pos_flutter/screens/settings_screen.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/services/owner_pin_service.dart';
+import 'package:pos_flutter/services/settings_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/widgets/nav_rail.dart';
 import 'package:pos_flutter/widgets/owner_mode_badge.dart';
@@ -25,7 +27,15 @@ import 'package:pos_flutter/widgets/owner_mode_badge.dart';
 class AppShell extends StatefulWidget {
   final DatabaseService databaseService;
 
-  const AppShell({super.key, required this.databaseService});
+  /// The owner's settings (store info, receipt options), shared by the
+  /// screens that print receipts and the Settings tab that edits them.
+  final SettingsService settingsService;
+
+  const AppShell({
+    super.key,
+    required this.databaseService,
+    required this.settingsService,
+  });
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -116,10 +126,12 @@ class _AppShellState extends State<AppShell> {
     return switch (destination) {
       AppDestination.order => OrderScreen(
         databaseService: widget.databaseService,
+        settingsService: widget.settingsService,
       ),
       AppDestination.history => SalesHistoryScreen(
         databaseService: widget.databaseService,
         pinService: _pinService,
+        settingsService: widget.settingsService,
       ),
       AppDestination.menu => _ownerOnly(
         title: 'Menu management',
@@ -136,12 +148,7 @@ class _AppShellState extends State<AppShell> {
       ),
       AppDestination.settings => _ownerOnly(
         title: 'Settings',
-        page: PlaceholderScreen(
-          title: 'Settings',
-          icon: destination.icon,
-          phase: 9,
-          trailing: const OwnerModeBadge(),
-        ),
+        page: SettingsScreen(settingsService: widget.settingsService),
       ),
     };
   }

@@ -50,7 +50,10 @@ enum AuditAction {
   // Owner PIN
   ownerPinSet('owner_pin_set', 'Owner PIN created'),
   ownerUnlocked('owner_unlocked', 'Owner mode unlocked'),
-  pinFailed('pin_failed', 'Wrong owner PIN');
+  pinFailed('pin_failed', 'Wrong owner PIN'),
+
+  // Settings (store info, receipt, ...). PINs are never written here.
+  settingsChanged('settings_changed', 'Settings changed');
 
   const AuditAction(this.dbValue, this.label);
 
