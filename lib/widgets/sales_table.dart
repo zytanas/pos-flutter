@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/models/sales_history.dart';
@@ -129,7 +128,7 @@ class SalesTableRow extends StatelessWidget {
               child: _paymentChip(entry.paymentMethod),
             ),
             discount: Text(
-              _discountLabel(entry.discountType),
+              entry.discountType?.shortLabel ?? '—',
               style: cell.copyWith(color: AppColors.text2),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -148,7 +147,9 @@ class SalesTableRow extends StatelessWidget {
             ),
             status: Align(
               alignment: Alignment.centerLeft,
-              child: StatusChip(type: _statusChip(entry.status)),
+              child: StatusChip(
+                type: StatusChipType.forSaleStatus(entry.status),
+              ),
             ),
           ),
         ),
@@ -162,23 +163,6 @@ class SalesTableRow extends StatelessWidget {
       PaymentMethod.cash => const StatusChip(type: StatusChipType.cash),
       PaymentMethod.gcash => const StatusChip(type: StatusChipType.gcash),
       null => Text('—', style: AppTextStyles.tableCell),
-    };
-  }
-
-  /// The short form used in the table ("Senior", as in the design).
-  static String _discountLabel(DiscountType? type) {
-    return switch (type) {
-      DiscountType.seniorCitizen => 'Senior',
-      DiscountType.pwd => 'PWD',
-      null => '—',
-    };
-  }
-
-  static StatusChipType _statusChip(SaleStatus status) {
-    return switch (status) {
-      SaleStatus.paid => StatusChipType.paid,
-      SaleStatus.voided => StatusChipType.voided,
-      SaleStatus.refunded => StatusChipType.refunded,
     };
   }
 }

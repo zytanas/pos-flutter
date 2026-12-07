@@ -22,6 +22,10 @@ enum AppButtonVariant {
 
   /// Soft red with red text ("Void").
   danger,
+
+  /// White with a red outline and red text ("Refund"): a money-returning
+  /// action, shown next to [danger] without looking the same.
+  dangerOutline,
 }
 
 /// How tall an [AppButton] is.
@@ -169,6 +173,11 @@ class AppButton extends StatelessWidget {
       AppButtonVariant.danger => const _ButtonColors(
         background: AppColors.dangerSoft,
         foreground: AppColors.danger,
+      ),
+      AppButtonVariant.dangerOutline => const _ButtonColors(
+        background: AppColors.surface,
+        foreground: AppColors.danger,
+        border: AppColors.danger,
       ),
     };
   }

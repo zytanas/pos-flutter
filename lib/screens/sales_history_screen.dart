@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:pos_flutter/models/payment.dart';
+import 'package:pos_flutter/models/sale.dart';
 import 'package:pos_flutter/models/sales_history.dart';
 import 'package:pos_flutter/services/database_service.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
@@ -13,6 +14,8 @@ import 'package:pos_flutter/utils/currency.dart';
 import 'package:pos_flutter/utils/date_range.dart';
 import 'package:pos_flutter/utils/date_time_format.dart';
 import 'package:pos_flutter/widgets/app_button.dart';
+import 'package:pos_flutter/widgets/receipt_preview_dialog.dart';
+import 'package:pos_flutter/widgets/sale_detail_panel.dart';
 import 'package:pos_flutter/widgets/sales_table.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
 import 'package:pos_flutter/widgets/segmented_control.dart';
@@ -85,13 +88,21 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   bool _hasMore = false;
   bool _isLoadingMore = false;
 
-  /// The tapped row (the detail panel comes in the next step).
+  // ----- Detail panel -----
+
+  /// The tapped row's order number, and the full order once loaded.
   int? _selectedId;
+  Sale? _selectedSale;
+  bool _isLoadingDetail = false;
 
   /// Goes up with every new load. A slow load that finishes after a newer
   /// one started is ignored, so old results never replace new ones (e.g.
   /// when the filters are changed quickly).
   int _loadGeneration = 0;
+
+  /// The same idea for the detail panel: tapping rows quickly shows the
+  /// last one tapped.
+  int _detailGeneration = 0;
 
   final ScrollController _scrollController = ScrollController();
 
@@ -103,16 +114,24 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     _scrollController.addListener(_onScroll);
     // Reload when a sale is made, voided or refunded elsewhere in the app
     // (this screen stays alive in the background).
-    _db.salesRevision.addListener(_load);
+    _db.salesRevision.addListener(_onSalesChanged);
     _load();
   }
 
   @override
   void dispose() {
-    _db.salesRevision.removeListener(_load);
+    _db.salesRevision.removeListener(_onSalesChanged);
     _searchTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// A sale was saved, voided or refunded: reload the list, and the open
+  /// order too (its status may have changed).
+  void _onSalesChanged() {
+    _load();
+    final id = _selectedId;
+    if (id != null) _loadDetail(id);
   }
 
   // ---------- Loading ----------
@@ -201,6 +220,50 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     if (position.extentAfter < _loadMoreThreshold) _loadMore();
   }
 
+  // ---------- Detail panel ----------
+
+  void _selectSale(int id) {
+    if (id == _selectedId) return;
+    setState(() {
+      _selectedId = id;
+      // Clear the old order right away, so the panel never shows one
+      // order's details next to another's highlighted row.
+      _selectedSale = null;
+    });
+    _loadDetail(id);
+  }
+
+  /// Loads the full order (items, payment, void/refund) for the panel.
+  Future<void> _loadDetail(int id) async {
+    final generation = ++_detailGeneration;
+    setState(() => _isLoadingDetail = true);
+    try {
+      final sale = await _db.getSale(id);
+      if (!mounted || generation != _detailGeneration) return;
+      setState(() {
+        _selectedSale = sale;
+        _isLoadingDetail = false;
+      });
+    } catch (error, stackTrace) {
+      debugPrint('Could not load order #$id: $error\n$stackTrace');
+      if (!mounted || generation != _detailGeneration) return;
+      setState(() => _isLoadingDetail = false);
+      _showMessage('Could not load order #$id.');
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _viewReceipt() {
+    final sale = _selectedSale;
+    if (sale == null) return;
+    showReceiptPreviewDialog(context, sale);
+  }
+
   // ---------- Filter changes ----------
 
   void _onSearchChanged(String text) {
@@ -258,26 +321,44 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     return SafeArea(
-      child: ColoredBox(
-        color: AppColors.surface,
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.s24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Sales history', style: AppTextStyles.title),
-              const SizedBox(height: AppSpacing.s4),
-              Text(
-                _summaryText,
-                style: AppTextStyles.body.copyWith(color: AppColors.muted),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ColoredBox(
+              color: AppColors.surface,
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.s24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Sales history', style: AppTextStyles.title),
+                    const SizedBox(height: AppSpacing.s4),
+                    Text(
+                      _summaryText,
+                      style: AppTextStyles.body.copyWith(
+                        color: AppColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.s16),
+                    _buildFilters(),
+                    const SizedBox(height: AppSpacing.s16),
+                    Expanded(child: _buildTableCard()),
+                  ],
+                ),
               ),
-              const SizedBox(height: AppSpacing.s16),
-              _buildFilters(),
-              const SizedBox(height: AppSpacing.s16),
-              Expanded(child: _buildTableCard()),
-            ],
+            ),
           ),
-        ),
+          SaleDetailPanel(
+            sale: _selectedSale,
+            isLoading: _isLoadingDetail,
+            onViewReceipt: _viewReceipt,
+            // Void and refund are wired up in the next step (with the
+            // owner PIN and a reason).
+            onRefund: null,
+            onVoid: null,
+          ),
+        ],
       ),
     );
   }
@@ -437,7 +518,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
           key: ValueKey(entry.id),
           entry: entry,
           isSelected: entry.id == _selectedId,
-          onTap: () => setState(() => _selectedId = entry.id),
+          onTap: () => _selectSale(entry.id),
         );
       },
     );

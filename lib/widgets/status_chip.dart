@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:pos_flutter/models/sale_reversal.dart';
 import 'package:pos_flutter/theme/app_colors.dart';
 import 'package:pos_flutter/theme/app_radius.dart';
 import 'package:pos_flutter/theme/app_spacing.dart';
@@ -23,6 +24,15 @@ enum StatusChipType {
   final String label;
   final Color background;
   final Color foreground;
+
+  /// The chip for a sale's status: Paid, Voided or Refunded.
+  static StatusChipType forSaleStatus(SaleStatus status) {
+    return switch (status) {
+      SaleStatus.paid => paid,
+      SaleStatus.voided => voided,
+      SaleStatus.refunded => refunded,
+    };
+  }
 }
 
 /// Small colored label: "Paid", "Voided", "GCash", "Sold out"...

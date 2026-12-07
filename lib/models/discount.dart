@@ -1,13 +1,16 @@
 /// Which discount was given. Same idea as PaymentMethod: an enhanced enum
 /// with the value saved in the database and the label shown on screen.
 enum DiscountType {
-  seniorCitizen('senior_citizen', 'Senior Citizen'),
-  pwd('pwd', 'PWD');
+  seniorCitizen('senior_citizen', 'Senior Citizen', 'Senior'),
+  pwd('pwd', 'PWD', 'PWD');
 
-  const DiscountType(this.dbValue, this.label);
+  const DiscountType(this.dbValue, this.label, this.shortLabel);
 
   final String dbValue;
   final String label;
+
+  /// For tight spaces like the Sales history table: "Senior", "PWD".
+  final String shortLabel;
 
   static DiscountType fromDbValue(String value) {
     return values.firstWhere((type) => type.dbValue == value);

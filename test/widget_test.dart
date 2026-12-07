@@ -22,6 +22,7 @@ import 'package:pos_flutter/widgets/menu_tile.dart';
 import 'package:pos_flutter/widgets/nav_rail.dart';
 import 'package:pos_flutter/widgets/number_keypad.dart';
 import 'package:pos_flutter/widgets/receipt_paper.dart';
+import 'package:pos_flutter/widgets/sale_detail_panel.dart';
 import 'package:pos_flutter/widgets/sales_table.dart';
 import 'package:pos_flutter/widgets/search_field.dart';
 
@@ -1252,9 +1253,9 @@ void main() {
         isNot(TextDecoration.lineThrough),
       );
 
-      // Tapping a row selects it (the detail panel comes in step 3).
+      // Tapping a row selects it and opens it in the detail panel.
       await tester.tap(find.text('#0003'));
-      await tester.pump();
+      await pumpUntilFound(tester, find.text('Order #0003'));
       SalesTableRow rowOf(String order) => tester.widget<SalesTableRow>(
         find.ancestor(
           of: find.text(order),
@@ -1302,6 +1303,155 @@ void main() {
       await addSale(tester, DateTime(2026, 12, 6, 19), 10000);
       await pumpUntilFound(tester, find.text('#0006'));
       expect(find.text('Yesterday · 2 orders · ₱165.00'), findsOneWidget);
+    });
+
+    testWidgets('detail panel and receipt preview', (
+      WidgetTester tester,
+    ) async {
+      // #0001: cash, Senior discount, sizes and add-ons.
+      await tester.runAsync(
+        () => db.insertSale(
+          Sale(
+            createdAt: DateTime(2026, 12, 7, 9),
+            subtotal: 62500,
+            total: 50000,
+            items: const [
+              SaleItem(
+                menuItemId: 'spanish',
+                name: 'Spanish Latte',
+                sizeName: 'Large',
+                unitPrice: 18000,
+                quantity: 2,
+              ),
+              SaleItem(
+                menuItemId: 'matcha',
+                name: 'Matcha Latte',
+                addOns: [SaleAddOn(name: 'Oat milk', price: 3500)],
+                unitPrice: 20000,
+                quantity: 1,
+              ),
+              SaleItem(
+                menuItemId: 'ensaymada',
+                name: 'Ensaymada',
+                unitPrice: 6500,
+                quantity: 1,
+              ),
+            ],
+            payment: const Payment.cash(
+              cashReceived: 100000,
+              changeAmount: 50000,
+            ),
+            discount: const Discount(
+              type: DiscountType.seniorCitizen,
+              amount: 12500,
+              customerName: 'Juan Dela Cruz',
+              idNumber: 'OSCA 12345',
+            ),
+          ),
+        ),
+      );
+      // #0002: GCash, voided with a typed reason.
+      await addSale(
+        tester,
+        DateTime(2026, 12, 7, 10),
+        14000,
+        method: PaymentMethod.gcash,
+      );
+      await tester.runAsync(
+        () => db.reverseSale(
+          saleId: 2,
+          type: ReversalType.voidSale,
+          reason: ReversalReason.other,
+          note: 'Customer left',
+        ),
+      );
+
+      await openApp(tester);
+      await goTo(tester, 'History');
+      await pumpUntilFound(tester, find.text('#0001'));
+      expect(find.text('Tap an order to see its details.'), findsOneWidget);
+
+      // ----- A paid order -----
+      await tester.tap(find.text('#0001'));
+      await pumpUntilFound(tester, find.text('Order #0001'));
+      expect(find.text('Dec 7, 2026 · 9:00 AM'), findsOneWidget);
+      expect(find.text('Cashier'), findsOneWidget);
+      expect(find.text('2× Spanish Latte'), findsOneWidget);
+      expect(find.text('Large'), findsOneWidget);
+      expect(find.text('1× Matcha Latte'), findsOneWidget);
+      expect(find.text('Oat milk +₱35'), findsOneWidget);
+      expect(find.text('1× Ensaymada'), findsOneWidget);
+      expect(find.text('₱625.00'), findsOneWidget); // subtotal
+      expect(find.text('Senior discount (20%)'), findsOneWidget);
+      expect(find.text('−₱125.00'), findsOneWidget);
+      expect(find.text('Cash received'), findsOneWidget);
+      expect(find.text('₱1,000.00'), findsOneWidget);
+      // A long order scrolls inside the panel.
+      await tester.scrollUntilVisible(
+        find.text('Juan Dela Cruz · OSCA 12345'),
+        100,
+        scrollable: find.descendant(
+          of: find.byType(SaleDetailPanel),
+          matching: find.byType(Scrollable),
+        ),
+      );
+
+      // Refund and Void are shown but not wired up until the next step.
+      AppButton button(String label) =>
+          tester.widget<AppButton>(find.widgetWithText(AppButton, label));
+      expect(button('Refund').onPressed, isNull);
+      expect(button('Void order').onPressed, isNull);
+      expect(
+        find.text('Void and refund need the owner PIN and a reason.'),
+        findsOneWidget,
+      );
+
+      // View receipt opens the 58mm preview.
+      await tester.tap(find.text('View receipt'));
+      await tester.pumpAndSettle();
+      final paper = tester.widget<ReceiptPaper>(find.byType(ReceiptPaper));
+      expect(paper.text, contains('Spanish Latte'));
+      expect(paper.text, contains('Juan Dela Cruz'));
+      expect(find.textContaining('reference only'), findsNothing);
+      await tester.tap(find.byIcon(Icons.close).last);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReceiptPaper), findsNothing);
+
+      // ----- A voided order -----
+      await tester.tap(find.text('#0002'));
+      await pumpUntilFound(tester, find.text('Order #0002'));
+      expect(find.text('GCash ref.'), findsOneWidget);
+      expect(find.text('Other: Customer left'), findsOneWidget);
+      expect(find.text('Dec 7, 2026 · 3:00 PM'), findsOneWidget); // when
+      expect(find.text('Owner'), findsOneWidget); // by whom
+      expect(find.text('Amount voided'), findsOneWidget);
+      // It can't be voided or refunded again.
+      expect(find.text('Void order'), findsNothing);
+      expect(find.text('Refund'), findsNothing);
+
+      await tester.tap(find.text('View receipt'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'This order was voided. Its receipt is shown for reference only.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byIcon(Icons.close).last);
+      await tester.pumpAndSettle();
+
+      // ----- The open order changes elsewhere: the panel follows -----
+      await tester.tap(find.text('#0001'));
+      await pumpUntilFound(tester, find.text('Order #0001'));
+      await tester.runAsync(
+        () => db.reverseSale(
+          saleId: 1,
+          type: ReversalType.refund,
+          reason: ReversalReason.customerChangedMind,
+        ),
+      );
+      await pumpUntilFound(tester, find.text('Cash returned'));
+      expect(find.text('Customer changed mind'), findsOneWidget);
     });
 
     testWidgets('loads more orders while scrolling', (

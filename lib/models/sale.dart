@@ -2,6 +2,7 @@ import 'package:pos_flutter/models/cart_item.dart';
 import 'package:pos_flutter/models/discount.dart';
 import 'package:pos_flutter/models/payment.dart';
 import 'package:pos_flutter/models/sale_reversal.dart';
+import 'package:pos_flutter/utils/currency.dart';
 
 /// A completed order, saved when the cashier confirms the payment.
 ///
@@ -192,6 +193,18 @@ class SaleItem {
       unitPrice: cartItem.unitPrice,
       quantity: cartItem.quantity,
     );
+  }
+
+  /// Size and add-ons for the screen, e.g. "Large · Oat milk +₱35", the
+  /// same as CartItem.optionsSummary. Empty when there are none.
+  String get optionsSummary {
+    return [
+      ?sizeName,
+      for (final addOn in addOns)
+        addOn.price == 0
+            ? addOn.name
+            : '${addOn.name} +${formatPesoCompact(addOn.price)}',
+    ].join(' · ');
   }
 
   int get lineTotal => unitPrice * quantity;

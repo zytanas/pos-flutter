@@ -125,4 +125,23 @@ void main() {
     expect(formatPesoCompact(3550), '₱35.50');
     expect(formatPesoCompact(0), '₱0');
   });
+
+  test('a sold line shows its options the same way as the cart', () {
+    final cartItem = CartItem(
+      menuItem: latte,
+      size: large,
+      addOns: const [oatMilk, warmed],
+    );
+    final saleItem = SaleItem.fromCartItem(cartItem);
+    expect(saleItem.optionsSummary, 'Large · Oat milk +₱35 · Warmed');
+    expect(saleItem.optionsSummary, cartItem.optionsSummary);
+
+    // One-size item without add-ons: nothing to show.
+    expect(
+      SaleItem.fromCartItem(
+        CartItem(menuItem: ensaymada, size: ensaymada.defaultSize),
+      ).optionsSummary,
+      '',
+    );
+  });
 }
